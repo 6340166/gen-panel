@@ -287,6 +287,9 @@ const CMDS = {
       desc:'Запустить сейчас и питать объект от генератора, даже если свет есть',
       title:'Запустить принудительно?', text:'Генератор запустится и возьмёт нагрузку, даже если свет есть. Будет работать, пока не нажмёте «Авто» или «Стоп».', ok:'Запустить', okCls:'force'},
 };
+// Свои названия генераторов (по номеру устройства на сервере Datakom). Остальные — как на сайте.
+const NAMES = {9470:'Зелёная Оранжевый', 18386:'Зелёная Белый', 19945:'Ялинкова'};
+const nameOf = d => NAMES[d.did] || d.sid;
 const ICON = {
   gen: '<svg class="i" viewBox="0 0 24 24"><rect x="2.5" y="5.5" width="19" height="13.5" rx="2.5"/><path d="M6 19v2M18 19v2"/><g class="fan"><circle cx="12" cy="12.25" r="4.3"/><path d="M12 8v8.5M7.7 12.25h8.6"/></g></svg>',
   use: id => `<svg class="i"><use href="#${id}"/></svg>`,
@@ -523,7 +526,7 @@ const badge = s =>`<span class="badge">${s.gen ? ICON.gen : ICON.use(s.icon)}</s
 let rafPending = false;
 function scheduleRender(){ if (rafPending) return; rafPending = true; requestAnimationFrame(() => { rafPending = false; render(); }); }
 function render(){ renderList(); renderDev(); }
-const sortedDevs = () => [...S.devs.values()].sort((a, b) => a.rank - b.rank || String(a.sid).localeCompare(String(b.sid)));
+const sortedDevs = () => [...S.devs.values()].sort((a, b) => a.rank - b.rank || nameOf(a).localeCompare(nameOf(b)));
 
 function renderList(){
   if (!isOn('scr-list')) return;
@@ -533,7 +536,7 @@ function renderList(){
     const s = status(d), stale = hasData(d) && isStale(d);
     const sub = s.k === 'off' ? s.sub : `Режим «${s.mode}». ${s.k === 'run' || s.k === 'grid' || s.k === 'dark' ? s.sub : ''}`;
     return `<button class="card k-${s.k}" data-did="${d.did}">${listBadge(d)}
-      <span class="card-b"><span class="card-name" style="display:block">${esc(d.sid)}</span>
+      <span class="card-b"><span class="card-name" style="display:block">${esc(nameOf(d))}</span>
       <span class="card-title" style="display:block">${esc(s.title)}</span>
       <span class="card-sub" style="display:block">${esc(sub)}${stale ? ` <span class="stale-note">Данные устарели: ${ageText(ageSec(d))}.</span>` : ''}</span></span>
       <span class="chev">${ICON.use('i-chev')}</span></button>`;
@@ -543,7 +546,7 @@ function renderList(){
 function renderDev(){
   if (!isOn('scr-dev')) return;
   const d = S.devs.get(S.cur); if (!d) return;
-  $('dev-name').textContent = d.sid;
+  $('dev-name').textContent = nameOf(d);
   if (S.tab === 'ctl') renderCtl(d); else renderPar(d);
 }
 
@@ -648,7 +651,7 @@ function askCmd(job){
   const d = S.devs.get(S.cur); const c = CMDS[job]; if (!d || !c) return;
   pendingJob = job;
   $('sh-title').textContent = c.title;
-  $('sh-text').textContent = d.sid + '. ' + c.text;
+  $('sh-text').textContent = nameOf(d) + '. ' + c.text;
   const ok = $('sh-ok'); ok.textContent = c.ok; ok.className = 'primary ' + (c.okCls || '');
   $('sheet').showModal();
 }
