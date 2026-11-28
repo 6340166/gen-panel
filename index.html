@@ -125,26 +125,18 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 
 /* ---------- режимы ---------- */
 .sect{font-size:19px;font-weight:700;margin:22px 2px 10px}
-.modes{display:grid;gap:8px}
-.mrow{display:flex;align-items:center;gap:14px;width:100%;text-align:left;border:0;background:var(--face);border-radius:16px;padding:14px 16px;cursor:pointer;box-shadow:inset 0 0 0 1px var(--rule)}
-.mrow:active{transform:scale(.99)}
-.mrow .led{width:16px;height:16px;border-radius:50%;background:#d0d4cd;flex:none}
-.mrow .led.y{background:var(--amber-led);box-shadow:0 0 0 5px rgba(233,168,0,.22)}
-.mrow .led.g{background:var(--green);box-shadow:0 0 0 5px rgba(42,144,71,.2)}
-.mrow b{display:block;font-size:18px}
-.mrow small{display:block;font-size:14px;color:var(--mute);margin-top:2px;line-height:1.35}
-.mrow .now{margin-left:auto;font-size:13px;font-weight:600;color:var(--ink);background:var(--soft);border-radius:20px;padding:4px 10px;white-space:nowrap}
-.mrow.cur{box-shadow:inset 0 0 0 2px var(--ink)}
-.mrow.stop b{color:var(--red)}
-.manual{background:var(--face);border-radius:16px;box-shadow:inset 0 0 0 1px var(--rule);padding:0 0 8px}
-.manual .runbtn{width:calc(100% - 16px);margin:2px 8px 0}
-.manual .mrow{box-shadow:none;background:none}
-.manual .mrow.cur{box-shadow:inset 0 0 0 2px var(--ink)}
-.runbtn{display:flex;align-items:center;justify-content:center;gap:12px;width:calc(100% - 4px);margin:4px 2px 0;border:0;border-radius:14px;background:var(--green);color:#fff;font-size:19px;font-weight:700;padding:16px;cursor:pointer;box-shadow:0 2px 0 #1f6c35}
-.runbtn:active{transform:translateY(1px);box-shadow:none}
-.runbtn .led{width:12px;height:12px;border-radius:50%;background:rgba(255,255,255,.35)}
-.runbtn .led.y,.runbtn .led.g{background:#fff;box-shadow:0 0 0 4px rgba(255,255,255,.3)}
-.mhint{font-size:13px;color:var(--mute);text-align:center;margin:8px 8px 2px;line-height:1.35}
+.modes{display:grid;gap:10px}
+.mbtn{--c:var(--ink);--cbg:var(--soft);display:flex;align-items:center;gap:14px;width:100%;text-align:left;border:0;background:var(--face);border-radius:18px;padding:14px 16px;cursor:pointer;box-shadow:inset 0 0 0 1px var(--rule),0 2px 0 var(--rule)}
+.mbtn:active{transform:translateY(1px);box-shadow:inset 0 0 0 1px var(--rule)}
+.mbtn.auto{--c:var(--green);--cbg:var(--green-bg)} .mbtn.stop{--c:var(--red);--cbg:var(--red-bg)} .mbtn.force{--c:#c98a00;--cbg:var(--amber-bg)}
+.mbtn .mi{width:50px;height:50px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--c);color:#fff}
+.mbtn .mi svg.i{width:26px;height:26px;stroke-width:2.2}
+.mbtn .mt{flex:1;min-width:0}
+.mbtn b{display:block;font-size:20px;color:var(--c)}
+.mbtn small{display:block;font-size:14px;color:var(--mute);margin-top:2px;line-height:1.35}
+.mbtn .now{font-size:13px;font-weight:700;color:#fff;background:var(--c);border-radius:20px;padding:5px 10px;white-space:nowrap}
+.mbtn.cur{background:var(--cbg);box-shadow:inset 0 0 0 2px var(--c)}
+.mnote{font-size:14px;color:var(--mute);margin:10px 4px 0;line-height:1.4}
 button:disabled{opacity:.45;cursor:default}
 button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 
@@ -184,7 +176,7 @@ dialog::backdrop{background:rgba(27,34,41,.45)}
 dialog h3{margin:0 0 6px;font-size:22px}
 dialog p{margin:0 0 20px;color:var(--mute);line-height:1.45}
 .sheet-btns{display:grid;gap:10px}
-.primary.danger{background:var(--red)} .primary.go{background:var(--green)}
+.primary.danger{background:var(--red)} .primary.go{background:var(--green)} .primary.force{background:#c98a00}
 .ghost{border:0;background:none;padding:14px;font-size:17px;color:var(--mute);cursor:pointer}
 
 #toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--ink);color:var(--face);padding:12px 18px;border-radius:12px;font-size:15px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:90vw;text-align:center;z-index:20}
@@ -200,6 +192,9 @@ dialog p{margin:0 0 20px;color:var(--mute);line-height:1.45}
   <symbol id="i-house" viewBox="0 0 24 24"><path d="M3.5 11 12 4l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></symbol>
   <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0z"/><path d="M12 17v4"/></symbol>
   <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3.5 2.5 20.5h19z"/><path d="M12 10v4.5M12 17.5v.1"/></symbol>
+  <symbol id="i-auto" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 0 1-13.2 4.9M4.5 12a7.5 7.5 0 0 1 13.2-4.9"/><path d="M18 3.5v3.8h-3.8M6 20.5v-3.8h3.8"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13.5 2.5 5.5 13.5h6l-1 8 8-11h-6z"/></symbol>
   <symbol id="i-nolink" viewBox="0 0 24 24"><path d="M3 3l18 18M5 12.5a10 10 0 0 1 4.3-2.6M19 12.5a10 10 0 0 0-2.4-1.8M8.5 16a5 5 0 0 1 6.4-.4M2 9a15 15 0 0 1 4.6-3M22 9a15 15 0 0 0-11-3.9M12 19.5v.1"/></symbol>
 </svg>
 <div id="app">
@@ -270,22 +265,23 @@ const R = {
   hours:[511,3,9,1], hSrv:[515,3,9,1], dSrv:[519,3,9,1], kwhG:[539,3,6,1], kwhM:[561,3,6,1],
   mode:[103,1,0,0], state:[105,1,0,0],
 };
-const MODES = {1:'Стоп', 2:'Ручной', 4:'Авто', 8:'Тест'};
+const MODES = {1:'Стоп', 2:'Ручной (с панели)', 4:'Авто', 8:'Принудительный запуск'};
 const STATES = ['В покое','Задержка пуска','Предпрогрев','Есть давление масла','Пауза между прокрутками','Прокрутка стартером',
   'Холостой ход','Прогрев двигателя','Работа без нагрузки','Синхронизация с сетью','Набор нагрузки','Включение контактора генератора',
   'Контактор генератора не включился','Генератор под нагрузкой','Срезка пиков','Отдача мощности в сеть','Распределение нагрузки',
   'Синхронизация обратно с сетью','Сброс нагрузки','Включение контактора сети','Контактор сети не включился','Остановка с охлаждением',
   'Охлаждение','Остановка на холостом ходу','Немедленная остановка','Остановка','Ожидание перевода сеть → генератор','Ожидание перевода генератор → сеть'];
+// Только три режима, общие для D-500 и D-300 (см. руководства Datakom MK3).
 const CMDS = {
-  BA:{name:'Авто', desc:'Запустится сам, когда пропадёт сеть, и остановится, когда она вернётся',
-      title:'Включить режим «Авто»?', text:'Генератор будет сам запускаться при пропадании сети и останавливаться при её возврате.', ok:'Включить «Авто»'},
-  BS:{name:'Стоп', desc:'Двигатель выключен и сам не запустится',
-      title:'Остановить генератор?', text:'Двигатель остановится и сам больше не запустится, даже если пропадёт сеть.', ok:'Остановить', cls:'danger'},
-  BT:{name:'Тест', desc:'Пробный запуск двигателя для проверки',
-      title:'Включить режим «Тест»?', text:'Двигатель запустится для проверки. Чтобы закончить, выберите «Авто» или «Стоп».', ok:'Включить «Тест»', cls:'go'},
-  BM:{name:'Ручной', desc:'Генератор управляется только кнопками',
-      title:'Включить ручной режим?', text:'Генератор перестанет запускаться сам при пропадании сети.', ok:'Включить ручной'},
-  BR:{name:'Запуск', title:'Запустить двигатель?', text:'Контроллер получит команду запуска.', ok:'Запустить', cls:'go'},
+  BA:{name:'Авто', cls:'auto', icon:'i-auto', mode:4,
+      desc:'Запустится сам, когда нет света, и выключится, когда свет вернётся',
+      title:'Включить «Авто»?', text:'Если света нет, генератор запустится и подаст питание. Когда свет вернётся, он сам переключит объект на сеть и остановится.', ok:'Включить «Авто»', okCls:'go'},
+  BS:{name:'Стоп', cls:'stop', icon:'i-stop', mode:1,
+      desc:'Выключить и не запускать, даже если пропадёт свет',
+      title:'Остановить генератор?', text:'Двигатель остановится после охлаждения и сам больше не запустится, даже если пропадёт свет.', ok:'Остановить', okCls:'danger'},
+  BT:{name:'Запустить принудительно', cls:'force', icon:'i-bolt', mode:8,
+      desc:'Запустить сейчас и питать объект от генератора, даже если свет есть',
+      title:'Запустить принудительно?', text:'Генератор запустится и возьмёт нагрузку, даже если свет есть. Будет работать, пока не нажмёте «Авто» или «Стоп».', ok:'Запустить', okCls:'force'},
 };
 const ICON = {
   gen: '<svg class="i" viewBox="0 0 24 24"><rect x="2.5" y="5.5" width="19" height="13.5" rx="2.5"/><path d="M6 19v2M18 19v2"/><g class="fan"><circle cx="12" cy="12.25" r="4.3"/><path d="M12 8v8.5M7.7 12.25h8.6"/></g></svg>',
@@ -506,7 +502,7 @@ function status(d){
   else if (l.mainsOk) s = {k:'grid', title:'Питание от сети', icon:'i-plug',
       sub: mode === 4 ? 'Генератор в резерве и запустится сам, если пропадёт сеть' : mode === 1 ? 'Генератор выключен и сам не запустится' : 'Генератор остановлен'};
   else s = {k:'dark', title:'Нет сети', icon:'i-warn',
-      sub: mode === 4 ? 'Генератор должен запуститься сам' : 'Генератор сам не запустится. Включите «Авто» или запустите вручную'};
+      sub: mode === 4 ? 'Генератор должен запуститься сам' : 'Генератор сам не запустится. Нажмите «Авто», чтобы он запустился'};
   s.mode = MODES[mode] || '—';
   return s;
 }
@@ -560,10 +556,10 @@ function renderCtl(d){
   const al = d.alarms || {warn:[]};
   const pend = S.pending && S.pending.did === d.did ? S.pending : null;
   const curMode = ok ? val(d, 'mode') : 0;
-  const row = (job, modeVal, extra = '') => {
-    const c = CMDS[job], cur = curMode === modeVal;
-    return `<button class="mrow ${extra} ${cur ? 'cur' : ''}" data-job="${job}" ${S.logged ? '' : 'disabled'}>
-      <span class="led ${ok ? ledCls(l[job]) : ''}"></span><span><b>${c.name}</b><small>${c.desc}</small></span>
+  const mbtn = job => {
+    const c = CMDS[job], cur = curMode === c.mode;
+    return `<button class="mbtn ${c.cls} ${cur ? 'cur' : ''}" data-job="${job}" ${S.logged ? '' : 'disabled'}>
+      <span class="mi">${ICON.use(c.icon)}</span><span class="mt"><b>${c.name}</b><small>${c.desc}</small></span>
       ${cur ? '<span class="now">сейчас</span>' : ''}</button>`;
   };
   const tri = (a, b, c, dec) => `<td>${fmt(val(d,a),dec)}</td><td>${fmt(val(d,b),dec)}</td><td>${fmt(val(d,c),dec)}</td>`;
@@ -583,16 +579,8 @@ function renderCtl(d){
     </div>
 
     <h2 class="sect">Режим работы</h2>
-    <div class="modes">
-      ${row('BA', 4)}
-      ${row('BS', 1, 'stop')}
-      ${row('BT', 8)}
-      <div class="manual">
-        ${row('BM', 2)}
-        <button class="runbtn" data-job="BR" ${S.logged ? '' : 'disabled'}><span class="led ${ok ? ledCls(l.BR) : ''}"></span>Запуск</button>
-        <p class="mhint">Для ручного запуска выберите «Ручной», затем нажмите «Запуск»</p>
-      </div>
-    </div>
+    <div class="modes">${mbtn('BA')}${mbtn('BS')}${mbtn('BT')}</div>
+    ${curMode === 2 ? '<p class="mnote">Сейчас генератор переведён в ручной режим кнопками на самом контроллере. Выберите один из режимов выше, чтобы управлять им отсюда.</p>' : ''}
 
     ${ok ? `
     <h2 class="sect">Генератор</h2>
@@ -650,7 +638,7 @@ function askCmd(job){
   pendingJob = job;
   $('sh-title').textContent = c.title;
   $('sh-text').textContent = d.sid + '. ' + c.text;
-  const ok = $('sh-ok'); ok.textContent = c.ok; ok.className = 'primary ' + (c.cls || '');
+  const ok = $('sh-ok'); ok.textContent = c.ok; ok.className = 'primary ' + (c.okCls || '');
   $('sheet').showModal();
 }
 function doCmd(){
