@@ -539,10 +539,24 @@ function lamps(d){
   const model = (d.mid || '').slice(4);
   const runBit = (model === 'D700' || model === 'D545' || dt === 54530 || dt === 54546) ? 30 : 18;
   return {
-    genCB: bit2(L, 0) > 0, mainsCB: bit2(L, 2) > 0,
-    mainsOk: bit2(L, 24), genOk: bit2(L, 14),
     BT: bit2(L, 16), BR: bit2(L, runBit), BM: bit2(L, 18), BA: bit2(L, 20), BS: bit2(L, 22),
+    ...power(d),
   };
+}
+// Есть ли сеть и генератор и кто питает объект. Определяем по измеренным напряжениям, токам и мощности:
+// «лампочки» в пакете у D-300 разложены иначе, чем у D-500 (на OFFICE они показывали «нет сети» при 250 В).
+// Лампочки остаются запасным вариантом, если измерений в данных нет.
+function power(d){
+  const L = d.leds;
+  const mV = avg3(d, 'mL1', 'mL2', 'mL3'), gV = avg3(d, 'gL1', 'gL2', 'gL3');
+  const gP = val(d, 'gP'), gI = avg3(d, 'gI1', 'gI2', 'gI3');
+  const mainsOk = Number.isFinite(mV) ? mV > 150 : bit2(L, 24) > 0;
+  const genOk = Number.isFinite(gV) ? gV > 150 : bit2(L, 14) > 0;
+  const genLoaded = genOk && ((Number.isFinite(gP) && gP > 0.3) || (Number.isFinite(gI) && gI > 1));
+  const genCB = genLoaded || (genOk && bit2(L, 0) > 0);
+  // В режимах «Авто» и «Стоп» контроллер держит контактор сети замкнутым, пока сеть в норме и нагрузка не на генераторе.
+  const mainsCB = mainsOk && !genCB;
+  return {mainsOk, genOk, genCB, mainsCB};
 }
 const ledCls = v => v === 2 ? 'g' : v ? 'y' : '';
 function ageSec(d){
