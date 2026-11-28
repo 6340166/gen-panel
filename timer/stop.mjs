@@ -9,7 +9,9 @@ const T_DEVM = 1145394765, T_DEV2 = 1145394738;
 const MODE_TXT = {1: 'Стоп', 2: 'Ручной', 4: 'Авто', 8: 'Тест'};
 const K = process.env.TEST_FAST ? 0.03 : 1;      // ускорение пауз — только для проверки на поддельном сервере
 const RETRY_MS = 25 * 60e3 * K;                 // сколько добиваться подтверждения после срабатывания
-const MAX_WAIT_MS = 5 * 3600e3 + 20 * 60e3;     // GitHub держит задание не дольше 6 часов
+// GitHub держит задание не дольше 6 часов: длинный таймер ждёт кусками и передаёт эстафету новому заданию.
+const CHUNK_MS = Number(process.env.CHUNK_SEC) > 0 ? Number(process.env.CHUNK_SEC) * 1000 : 5 * 3600e3 + 20 * 60e3;
+const MAX_TOTAL_MS = 24 * 3600e3 + 10 * 60e3;   // таймер не дольше суток
 
 const env = process.env;
 const did = Number(env.DID), stopAt = Number(env.STOP_AT), dry = env.DRY_RUN === 'true';
@@ -89,13 +91,28 @@ function waitFrame(s, pred, ms){
 }
 
 /* ===== основной сценарий ===== */
-const waitMs = stopAt * 1000 - Date.now();
-if (!dry) {
-  if (waitMs > MAX_WAIT_MS) fail('таймер дольше 5 ч 20 мин не поддерживается');
-  if (waitMs < -15 * 60e3) fail('время выключения давно прошло — команда не отправлена');
-  log(`устройство ${did}: выключение в ${new Date(stopAt * 1000).toISOString().slice(11, 16)}Z, ждём ${Math.max(0, Math.round(waitMs / 60000))} мин`);
-  if (waitMs > 0) await sleep(waitMs);
+// Передать таймер новому заданию с теми же параметрами (GITHUB_TOKEN может запускать workflow_dispatch).
+async function relay(){
+  const r = await fetch(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/actions/workflows/stop-timer.yml/dispatches`, {
+    method: 'POST',
+    headers: {Authorization: 'Bearer ' + env.GITHUB_TOKEN, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'},
+    body: JSON.stringify({ref: env.GITHUB_REF_NAME || 'main', inputs: Object.assign(
+      {did: String(did), stop_at: String(stopAt), dry_run: dry}, env.CHUNK_SEC ? {chunk_sec: String(env.CHUNK_SEC)} : {})}),
+  });
+  if (!r.ok) fail('не удалось передать таймер новому заданию: GitHub ответил ' + r.status + '. Команда не отправлена.');
+  log('таймер передан новому заданию');
 }
+
+const waitMs = stopAt * 1000 - Date.now();
+if (waitMs > MAX_TOTAL_MS) fail('таймер дольше суток не поддерживается');
+if (waitMs < -15 * 60e3 && !dry) fail('время выключения давно прошло — команда не отправлена');
+log(`устройство ${did}: выключение в ${new Date(stopAt * 1000).toISOString().slice(11, 16)}Z, осталось ${Math.max(0, Math.round(waitMs / 60000))} мин${dry ? ' (проверка без команды)' : ''}`);
+if (waitMs > CHUNK_MS) {
+  await sleep(CHUNK_MS);
+  await relay();
+  process.exit(0);
+}
+if (waitMs > 0) await sleep(waitMs);
 
 // Добиваемся результата: повторяем вход и проверку, пока не увидим свежие данные генератора в режиме «Стоп».
 // Повторную команду шлём, только если генератор на связи и всё ещё не в «Стопе»

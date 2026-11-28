@@ -158,6 +158,9 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .t-opts button{border:0;border-radius:12px;padding:14px 6px;background:var(--soft);font-size:17px;font-weight:650;cursor:pointer;color:var(--ink)}
 .t-opts button.on{background:var(--ink);color:var(--face)}
 #tsheet .link{display:block;margin:8px auto 0}
+.t-at{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--soft);border-radius:12px;padding:8px 8px 8px 14px;margin:0 0 16px;font-size:17px;font-weight:650}
+.t-at input{font:inherit;font-size:20px;font-weight:700;border:0;border-radius:10px;padding:8px 10px;background:var(--face);color:var(--ink);min-width:120px}
+.t-at.on{background:var(--ink);color:var(--face)}
 .tm-on .spinner{width:26px;height:26px;margin:0 12px}
 .tm-res{margin:8px 4px 0;font-size:14px;line-height:1.45}
 .tm-res.ok{color:var(--green);font-weight:600}
@@ -281,8 +284,9 @@ dialog p{margin:0 0 20px;color:var(--mute);line-height:1.45}
     <div class="t-opts" id="t-opts">
       <button data-min="30">30 мин</button><button data-min="60">1 ч</button><button data-min="90">1,5 ч</button>
       <button data-min="120">2 ч</button><button data-min="180">3 ч</button><button data-min="240">4 ч</button>
-      <button data-min="300">5 ч</button>
+      <button data-min="300">5 ч</button><button data-min="480">8 ч</button><button data-min="720">12 ч</button>
     </div>
+    <label class="t-at"><span>Или выключить в</span><input type="time" id="t-time"></label>
     <button class="primary" id="t-ok" disabled>Выберите время</button>
     <button class="link" id="t-rekey">Сменить ключ GitHub</button>
   </div>
@@ -806,15 +810,31 @@ function timerResult(d){
   return `<div class="tm-res bad"><b>Таймер в ${hhmm(r.at)} не выключил генератор.</b> Проверьте генератор и при необходимости нажмите «Стоп».
     <a href="${esc(r.url)}" target="_blank" rel="noopener">Подробности</a><button class="tm-cancel" data-tseen="${r.id}">Понятно</button></div>`;
 }
-let tMin = 0;
+// Выбранное время: {min} — через сколько минут, {clock: 'ЧЧ:ММ'} — во сколько (сегодня или завтра)
+let tSel = {};
+function tTarget(){
+  if (tSel.min) return Date.now() + tSel.min * 60000;
+  if (tSel.clock) {
+    const [hh, mm] = tSel.clock.split(':').map(Number), d = new Date();
+    d.setHours(hh, mm, 0, 0);
+    if (d.getTime() <= Date.now() + 60000) d.setDate(d.getDate() + 1);
+    return d.getTime();
+  }
+  return 0;
+}
+function tShowChoice(){
+  const at = tTarget();
+  $('t-ok').disabled = !at;
+  $('t-ok').textContent = at ? 'Выключить в ' + hhmm(at) + ' (' + leftText(at - Date.now()).toLowerCase() + ')' : 'Выберите время';
+}
 function openTimer(){
   const hasKey = !!ghToken();
   $('t-key').hidden = hasKey; $('t-pick').hidden = !hasKey;
   $('t-err').textContent = ''; $('t-token').value = '';
-  tMin = 0; for (const b of $('t-opts').children) b.classList.remove('on');
-  $('t-ok').disabled = true; $('t-ok').textContent = 'Выберите время';
+  tSel = {}; for (const b of $('t-opts').children) b.classList.remove('on');
+  $('t-time').value = ''; $('t-time').parentElement.classList.remove('on'); tShowChoice();
   const d = S.devs.get(S.cur);
-  $('t-text').textContent = (d ? nameOf(d) + '. ' : '') + 'Через сколько выключить генератор?';
+  $('t-text').textContent = (d ? nameOf(d) + '. ' : '') + 'Когда выключить генератор?';
   $('tsheet').showModal();
 }
 async function saveToken(){
@@ -827,8 +847,7 @@ async function saveToken(){
   finally { $('t-save').disabled = false; }
 }
 async function setTimer(){
-  const did = S.cur; if (!tMin || !did) return;
-  const at = Date.now() + tMin * 60000;
+  const did = S.cur, at = tTarget(); if (!at || !did) return;
   $('t-ok').disabled = true; $('t-ok').textContent = 'Ставлю таймер…';
   try {
     await ghApi(`/actions/workflows/${WF}/dispatches`, {method:'POST', body:{ref:'main', inputs:{did:String(did), stop_at:String(Math.round(at / 1000))}}});
@@ -836,7 +855,7 @@ async function setTimer(){
     $('tsheet').close(); toast('Таймер поставлен: выключится в ' + hhmm(at)); render();
     setTimeout(refreshTimers, 8000); setTimeout(refreshTimers, 25000);
   } catch (e) {
-    toast(e.message); $('t-ok').disabled = false; $('t-ok').textContent = 'Выключить в ' + hhmm(at);
+    toast(e.message); tShowChoice();
     if (e.auth) { $('t-key').hidden = false; $('t-pick').hidden = true; $('t-err').textContent = e.message; }
   }
 }
@@ -879,8 +898,13 @@ $('pane-ctl').addEventListener('click', e => {
 });
 $('t-opts').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  tMin = +b.dataset.min; for (const x of $('t-opts').children) x.classList.toggle('on', x === b);
-  $('t-ok').disabled = false; $('t-ok').textContent = 'Выключить в ' + hhmm(Date.now() + tMin * 60000);
+  tSel = {min: +b.dataset.min}; for (const x of $('t-opts').children) x.classList.toggle('on', x === b);
+  $('t-time').value = ''; $('t-time').parentElement.classList.remove('on'); tShowChoice();
+});
+$('t-time').addEventListener('input', e => {
+  tSel = e.target.value ? {clock: e.target.value} : {};
+  for (const x of $('t-opts').children) x.classList.remove('on');
+  e.target.parentElement.classList.toggle('on', !!e.target.value); tShowChoice();
 });
 $('t-ok').addEventListener('click', setTimer);
 $('t-save').addEventListener('click', saveToken);

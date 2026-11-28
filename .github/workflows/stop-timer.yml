@@ -1,5 +1,6 @@
 # Таймер выключения генератора. Запускается из приложения кнопкой «Выключить через…».
 # Ждёт до назначенного времени и отправляет генератору команду «Стоп».
+# Таймер длиннее ~5 ч ждёт кусками: задание само запускает следующее с теми же параметрами.
 # Новый таймер для того же генератора отменяет прежний (concurrency).
 name: Таймер выключения
 run-name: "stop did=${{ inputs.did }} at=${{ inputs.stop_at }}${{ inputs.dry_run && ' dry' || '' }}"
@@ -20,9 +21,15 @@ on:
         required: false
         type: boolean
         default: false
+      chunk_sec:
+        description: Только для проверки — длина куска ожидания в секундах
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
+  actions: write   # чтобы длинный таймер мог запустить своё продолжение
 
 concurrency:
   group: stop-${{ inputs.did }}-${{ inputs.dry_run }}
@@ -44,6 +51,8 @@ jobs:
         env:
           DK_USER: ${{ secrets.DK_USER }}
           DK_PASS: ${{ secrets.DK_PASS }}
+          GITHUB_TOKEN: ${{ github.token }}
           DID: ${{ inputs.did }}
           STOP_AT: ${{ inputs.stop_at }}
           DRY_RUN: ${{ inputs.dry_run }}
+          CHUNK_SEC: ${{ inputs.chunk_sec }}
