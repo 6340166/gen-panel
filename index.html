@@ -158,6 +158,12 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .t-opts button{border:0;border-radius:12px;padding:14px 6px;background:var(--soft);font-size:17px;font-weight:650;cursor:pointer;color:var(--ink)}
 .t-opts button.on{background:var(--ink);color:var(--face)}
 #tsheet .link{display:block;margin:8px auto 0}
+.tm-on .spinner{width:26px;height:26px;margin:0 12px}
+.tm-res{margin:8px 4px 0;font-size:14px;line-height:1.45}
+.tm-res.ok{color:var(--green);font-weight:600}
+.tm-res.bad{background:var(--red-bg);color:#6f1d16;border-radius:14px;padding:12px 14px;margin:8px 0 0}
+.tm-res.bad a{color:inherit;font-weight:700;margin-right:12px}
+.tm-res.bad .tm-cancel{margin-top:8px}
 button:disabled{opacity:.45;cursor:default}
 button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 
@@ -339,7 +345,7 @@ const ICON = {
 const S = {
   ws:null, user:'', pass:'', keep:true, logged:false, want:false, retryT:0, fedaiT:0, failCount:0, quickDrops:0, openedAt:0,
   nodes:[], nodeIdx:0, skip:0, devs:new Map(), cur:null, tab:'ctl', lastCmd:0, pending:null, offlineNote:'',
-  timers:new Map(), cancelled:new Set(), timerErr:'',
+  timers:new Map(), cancelled:new Set(), timerErr:'', timerRes:new Map(), waitTimer:false,
 };
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -386,21 +392,27 @@ function connect(){
     S.ws = null; const wasLogged = S.logged; S.logged = false;
     if (!wasLogged && S.want && ++S.failCount >= 3) return loginFail('Не удалось подключиться к серверу Datakom. Проверьте интернет и попробуйте ещё раз.');
     if (!S.want) return setConn('off');
+    // Срабатывает таймер: служба GitHub вошла под этим логином. Ждём, пока она закончит, и не выбиваем её.
+    if (timerDue()) return waitForTimer();
     // Сервер держит одну сессию на логин: если нас выбили, не воюем бесконечно.
     const lived = Date.now() - (S.openedAt || 0);
-    S.quickDrops = timerDue() ? 0 : lived < 90000 ? S.quickDrops + 1 : 0;
+    S.quickDrops = lived < 90000 ? S.quickDrops + 1 : 0;
     if (S.quickDrops >= 3) {
       S.want = false;
       S.offlineNote = 'Связь с сервером прервалась. Возможно, под этим же логином вошли на сайте или с другого телефона.' + (ev.reason ? ' Ответ сервера: ' + ev.reason : '');
       return setConn('off');
     }
     setConn('wait');
-    // Сейчас срабатывает таймер: служба GitHub вошла под этим логином. Не выбиваем её минуту.
-    S.retryT = setTimeout(connect, timerDue() ? 60000 : 2000 + S.quickDrops * 4000);
+    S.retryT = setTimeout(connect, 2000 + S.quickDrops * 4000);
   };
 }
 function disconnect(){ S.want = false; clearTimeout(S.retryT); if (S.ws) { const w = S.ws; S.ws = null; try { w.close(); } catch {} } }
-function reconnectNow(){ S.quickDrops = 0; S.failCount = 0; S.offlineNote = ''; connect(); }
+function reconnectNow(){ S.quickDrops = 0; S.failCount = 0; S.offlineNote = ''; S.waitTimer = false; connect(); }
+function waitForTimer(){
+  S.want = false; S.waitTimer = true; clearTimeout(S.retryT);
+  S.offlineNote = 'Сейчас срабатывает таймер выключения. Приложение подключится само, когда он закончит, чтобы не мешать ему.';
+  setConn('off');
+}
 
 function solveFedai(code){
   clearTimeout(S.fedaiT);
@@ -570,6 +582,12 @@ function scheduleRender(){ if (rafPending) return; rafPending = true; requestAni
 function render(){ renderList(); renderDev(); }
 const sortedDevs = () => [...S.devs.values()].sort((a, b) => a.rank - b.rank || nameOf(a).localeCompare(nameOf(b)));
 
+function listTimerNote(d){
+  const t = S.timers.get(d.did), r = S.timerRes.get(d.did);
+  if (t) return `<span class="tm-note">${t.at <= Date.now() ? 'Выключается по таймеру…' : 'Выключится в ' + hhmm(t.at)}</span>`;
+  if (r && !r.ok) return `<span class="stale-note" style="display:block;font-weight:650">Таймер в ${hhmm(r.at)} не сработал — проверьте генератор</span>`;
+  return '';
+}
 function renderList(){
   if (!isOn('scr-list')) return;
   const list = sortedDevs();
@@ -580,7 +598,7 @@ function renderList(){
     return `<button class="card k-${s.k}" data-did="${d.did}">${listBadge(d)}
       <span class="card-b"><span class="card-name" style="display:block">${esc(nameOf(d))}</span>
       <span class="card-title" style="display:block">${esc(s.title)}</span>
-      <span class="card-sub" style="display:block">${esc(sub)}${stale ? ` <span class="stale-note">Данные устарели: ${ageText(ageSec(d))}.</span>` : ''}${S.timers.has(d.did) ? `<span class="tm-note">Выключится в ${hhmm(S.timers.get(d.did).at)}</span>` : ''}</span></span>
+      <span class="card-sub" style="display:block">${esc(sub)}${stale ? ` <span class="stale-note">Данные устарели: ${ageText(ageSec(d))}.</span>` : ''}${listTimerNote(d)}</span></span>
       <span class="chev">${ICON.use('i-chev')}</span></button>`;
   }).join('');
 }
@@ -719,7 +737,8 @@ function loginFail(msg){
 function startLogin(user, pass, keep){
   S.user = user; S.pass = pass; S.keep = keep; S.logged = false; S.failCount = 0; S.quickDrops = 0; S.devs.clear();
   $('login-err').textContent = ''; $('btn-login').disabled = true;
-  connect(); show('list'); render();
+  show('list'); render();
+  if (timerDue()) waitForTimer(); else connect();
 }
 function logout(){
   disconnect(); S.logged = false; S.devs.clear(); localStorage.removeItem('dk_cred');
@@ -733,7 +752,8 @@ const GH = location.hostname.endsWith('.github.io')
 const WF = 'stop-timer.yml';
 const ghToken = () => localStorage.getItem('gh_token') || '';
 const hhmm = ms => new Date(ms).toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit'});
-const timerDue = () => [...S.timers.values()].some(t => Math.abs(t.at - Date.now()) < 150000);
+const timerDue = () => [...S.timers.values()].some(t => t.at - Date.now() < 150000);
+const seenRuns = () => { try { return JSON.parse(localStorage.getItem('tm_seen') || '[]'); } catch { return []; } };
 function leftText(ms){
   const m = Math.max(0, Math.round(ms / 60000)), h = Math.floor(m / 60);
   if (ms <= 0) return 'Выключается…';
@@ -752,12 +772,18 @@ async function refreshTimers(){
   if (!ghToken()) return;
   try {
     const j = await ghApi(`/actions/workflows/${WF}/runs?per_page=30`);
-    const live = new Map();
+    const live = new Map(), res = new Map(), seen = seenRuns();
     for (const run of (j && j.workflow_runs) || []) {
-      if (['completed'].includes(run.status) || S.cancelled.has(run.id)) continue;
       const m = /^stop did=(\d+) at=(\d+)$/.exec(run.display_title || '');
-      if (m && !live.has(+m[1])) live.set(+m[1], {at: +m[2] * 1000, runId: run.id});
+      if (!m) continue;
+      const did = +m[1], at = +m[2] * 1000;
+      if (run.status !== 'completed') { if (!S.cancelled.has(run.id) && !live.has(did)) live.set(did, {at, runId: run.id}); continue; }
+      if (['cancelled', 'skipped'].includes(run.conclusion) || res.has(did)) continue;
+      res.set(did, {at, ok: run.conclusion === 'success', url: run.html_url, id: run.id, end: Date.parse(run.updated_at)});
     }
+    // итог показываем 12 часов, пока нет нового таймера; про неудачу — пока не нажмут «Понятно»
+    for (const [did, r] of res) if (live.has(did) || Date.now() - r.end > 12 * 3600e3 || seen.includes(r.id)) res.delete(did);
+    S.timerRes = res;
     // только что поставленный таймер может ещё не появиться в списке GitHub
     for (const [did, t] of S.timers) if (!t.runId && Date.now() - t.local < 90000 && !live.has(did)) live.set(did, t);
     S.timers = live; S.timerErr = '';
@@ -766,11 +792,19 @@ async function refreshTimers(){
 }
 function timerBlock(d){
   const t = S.timers.get(d.did);
+  if (t && t.at <= Date.now()) return `<div class="tm-on"><span class="spinner"></span>
+    <span class="mt"><b>Выключаю по таймеру…</b><small>Жду, когда генератор подтвердит «Стоп». Если он не на связи, это может занять до 25 минут.</small></span></div>`;
   if (t) return `<div class="tm-on"><span class="tm-ico">${ICON.use('i-clock')}</span>
     <span class="mt"><b>Выключится в ${hhmm(t.at)}</b><small>${leftText(t.at - Date.now())}. Генератор перейдёт в «Стоп».</small></span>
     <button class="tm-cancel" data-tcancel="${d.did}">Отменить</button></div>`;
   return `<button class="tm-btn" data-timer="${d.did}" ${S.logged ? '' : 'disabled'}><span class="tm-ico">${ICON.use('i-clock')}</span>
-    <span><b>Выключить через…</b><small>${S.timerErr && ghToken() ? esc(S.timerErr) : 'Через заданное время генератор перейдёт в «Стоп» и остановится'}</small></span></button>`;
+    <span><b>Выключить через…</b><small>${S.timerErr && ghToken() ? esc(S.timerErr) : 'Через заданное время генератор перейдёт в «Стоп» и остановится'}</small></span></button>${timerResult(d)}`;
+}
+function timerResult(d){
+  const r = S.timerRes.get(d.did); if (!r) return '';
+  if (r.ok) return `<p class="tm-res ok">Таймер в ${hhmm(r.at)} сработал: генератор подтвердил «Стоп».</p>`;
+  return `<div class="tm-res bad"><b>Таймер в ${hhmm(r.at)} не выключил генератор.</b> Проверьте генератор и при необходимости нажмите «Стоп».
+    <a href="${esc(r.url)}" target="_blank" rel="noopener">Подробности</a><button class="tm-cancel" data-tseen="${r.id}">Понятно</button></div>`;
 }
 let tMin = 0;
 function openTimer(){
@@ -839,7 +873,9 @@ document.querySelector('.tabs').addEventListener('click', e => {
 $('pane-ctl').addEventListener('click', e => {
   const b = e.target.closest('[data-job]'); if (b && !b.disabled) return askCmd(b.dataset.job);
   if (e.target.closest('[data-timer]')) return openTimer();
-  const c = e.target.closest('[data-tcancel]'); if (c) cancelTimer(+c.dataset.tcancel);
+  const c = e.target.closest('[data-tcancel]'); if (c) return cancelTimer(+c.dataset.tcancel);
+  const s = e.target.closest('[data-tseen]');
+  if (s) { localStorage.setItem('tm_seen', JSON.stringify(seenRuns().concat(+s.dataset.tseen).slice(-50))); S.timerRes.delete(S.cur); render(); }
 });
 $('t-opts').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -862,19 +898,25 @@ setInterval(() => { if (isOn('scr-list')) renderList(); }, 15000);
 document.addEventListener('visibilitychange', () => {
   // Открыли приложение снова — это явное желание видеть данные: переподключаемся, даже если раньше сдались.
   if (document.visibilityState !== 'visible') return;
-  refreshTimers();
-  if (S.user && S.pass && (!S.ws || S.ws.readyState > 1) && !timerDue()) reconnectNow();
+  refreshTimers().then(() => {
+    if (!S.user || !S.pass || (S.ws && S.ws.readyState <= 1)) return;
+    if (timerDue()) waitForTimer(); else reconnectNow();
+  });
 });
+// Пока срабатывает таймер, следим за ним и подключаемся, как только он закончит.
+setInterval(() => { if (S.waitTimer) refreshTimers().then(() => { if (S.waitTimer && !timerDue()) reconnectNow(); }); }, 20000);
 setInterval(() => { if (document.visibilityState === 'visible') refreshTimers(); }, 60000);
 setInterval(() => { if (S.timers.size && isOn('scr-dev')) renderDev(); }, 30000);
 
 /* ===== старт ===== */
-(function init(){
-  let cred = null; try { cred = JSON.parse(localStorage.getItem('dk_cred') || 'null'); } catch {}
-  if (cred && cred.u && cred.p) { $('in-user').value = cred.u; startLogin(cred.u, cred.p, true); }
-  else show('login');
+(async function init(){
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
-  refreshTimers();
+  let cred = null; try { cred = JSON.parse(localStorage.getItem('dk_cred') || 'null'); } catch {}
+  if (!(cred && cred.u && cred.p)) { show('login'); refreshTimers(); return; }
+  $('in-user').value = cred.u;
+  // сначала узнаём, не срабатывает ли сейчас таймер, чтобы не выбить его своим входом
+  if (ghToken()) await Promise.race([refreshTimers(), new Promise(r => setTimeout(r, 4000))]);
+  startLogin(cred.u, cred.p, true);
 })();
 </script>
 </body>

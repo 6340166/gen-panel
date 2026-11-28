@@ -7,7 +7,9 @@
 const WSS = process.env.DK_WSS || 'wss://rm.datakom.com.tr:464'; // DK_WSS — только для проверки на поддельном сервере
 const T_DEVM = 1145394765, T_DEV2 = 1145394738;
 const MODE_TXT = {1: 'Стоп', 2: 'Ручной', 4: 'Авто', 8: 'Тест'};
-const MAX_WAIT_MS = 6 * 3600e3 - 15 * 60e3; // GitHub держит задание не дольше 6 часов
+const K = process.env.TEST_FAST ? 0.03 : 1;      // ускорение пауз — только для проверки на поддельном сервере
+const RETRY_MS = 25 * 60e3 * K;                 // сколько добиваться подтверждения после срабатывания
+const MAX_WAIT_MS = 5 * 3600e3 + 20 * 60e3;     // GitHub держит задание не дольше 6 часов
 
 const env = process.env;
 const did = Number(env.DID), stopAt = Number(env.STOP_AT), dry = env.DRY_RUN === 'true';
@@ -77,46 +79,73 @@ function onFrame(s, buf){
 function waitFrame(s, pred, ms){
   return new Promise(resolve => {
     const hit = s.frames.find(pred); if (hit) return resolve(hit);
-    const t = setTimeout(() => { s.listeners = s.listeners.filter(x => x !== fn); resolve(null); }, ms);
-    const fn = fr => { if (pred(fr)) { clearTimeout(t); s.listeners = s.listeners.filter(x => x !== fn); resolve(fr); } };
+    let iv, t;
+    const done = v => { clearInterval(iv); clearTimeout(t); s.listeners = s.listeners.filter(x => x !== fn); resolve(v); };
+    const fn = fr => { if (pred(fr)) done(fr); };
     s.listeners.push(fn);
-    const iv = setInterval(() => { if (s.closed) { clearInterval(iv); clearTimeout(t); resolve(null); } }, 500);
+    t = setTimeout(() => done(null), ms);
+    iv = setInterval(() => { if (s.closed) done(null); }, 500);
   });
 }
 
 /* ===== основной сценарий ===== */
 const waitMs = stopAt * 1000 - Date.now();
 if (!dry) {
-  if (waitMs > MAX_WAIT_MS) fail('таймер дольше 5 ч 45 мин не поддерживается');
+  if (waitMs > MAX_WAIT_MS) fail('таймер дольше 5 ч 20 мин не поддерживается');
   if (waitMs < -15 * 60e3) fail('время выключения давно прошло — команда не отправлена');
   log(`устройство ${did}: выключение в ${new Date(stopAt * 1000).toISOString().slice(11, 16)}Z, ждём ${Math.max(0, Math.round(waitMs / 60000))} мин`);
   if (waitMs > 0) await sleep(waitMs);
 }
 
-let sent = false;
-for (let attempt = 1; attempt <= 3 && !sent; attempt++) {
+// Добиваемся результата: повторяем вход и проверку, пока не увидим свежие данные генератора в режиме «Стоп».
+// Повторную команду шлём, только если генератор на связи и всё ещё не в «Стопе»
+// (на D-500 второе нажатие «Стоп» во время охлаждения глушит двигатель сразу).
+const deadline = Date.now() + RETRY_MS;
+const isFresh = fr => Date.now() / 1000 - fr.rts < 90;
+const ago = fr => Math.round((Date.now() / 1000 - fr.rts) / 60) + ' мин';
+let everSent = false, lastSend = 0, reason = 'не удалось войти на сервер Datakom', attempt = 0;
+while (Date.now() < deadline) {
+  attempt++;
   let s;
   try { s = await session(); }
-  catch (e) { log(`попытка ${attempt}: ${e.message}`); if (/логин|проверка/.test(e.message)) fail(e.message); await sleep(20000); continue; }
+  catch (e) {
+    reason = e.message; log(`вход, попытка ${attempt}: ${e.message}`);
+    if (/логин|проверка/.test(e.message)) fail(e.message + (everSent ? '' : ' — команда не отправлена'));
+    await sleep(30000 * K); continue;
+  }
   if (!s.devs.has(did)) { s.ws.close(); fail(`устройство ${did} не найдено в учётной записи`); }
 
   if (dry) {
-    const fr = await waitFrame(s, () => true, 15000);
+    const fr = await waitFrame(s, () => true, 20000 * K);
     s.ws.close();
-    log(fr ? `проверка: вход есть, связь с генератором есть, режим «${MODE_TXT[fr.mode] || fr.mode}»` : 'проверка: вход есть, но генератор не прислал данные за 15 с');
+    log(!fr ? 'проверка: вход есть, но генератор не прислал данные'
+      : isFresh(fr) ? `проверка: вход есть, генератор на связи, режим «${MODE_TXT[fr.mode] || fr.mode}»`
+      : `проверка: вход есть, но генератор не на связи: последние данные ${ago(fr)} назад`);
     process.exit(0);
   }
 
-  // Команду шлём сразу: под этим же логином может зайти телефон и выбить нас.
-  const sentAt = Date.now();
-  s.send({Request: 'dev_click', did, cls: 'CTRL', job: 'BS'});
-  sent = true;
-  log('команда «Стоп» отправлена');
+  const fr0 = await waitFrame(s, () => true, 20000 * K);
+  const fresh0 = !!fr0 && isFresh(fr0);
+  if (fresh0 && fr0.mode === 1) { s.ws.close(); log('ГОТОВО: генератор в режиме «Стоп», подтверждено'); process.exit(0); }
+  if (!fresh0) log(fr0 ? `генератор не на связи: последние данные ${ago(fr0)} назад` : 'генератор не прислал данные');
 
-  const ok = await waitFrame(s, fr => fr.mode === 1 && fr.rts * 1000 >= sentAt - 5000, 120000);
-  s.ws.close();
-  if (ok) { log('генератор подтвердил: режим «Стоп»'); process.exit(0); }
-  if (s.closed) { log('подтверждения не дождались: под этим логином вошли с другого устройства. Проверьте генератор в приложении.'); process.exit(0); }
-  fail('генератор не подтвердил «Стоп» за 2 минуты. Проверьте его в приложении.');
+  if (!s.closed && (!everSent || (fresh0 && Date.now() - lastSend > 90000 * K))) {
+    s.send({Request: 'dev_click', did, cls: 'CTRL', job: 'BS'});
+    log(everSent ? `генератор всё ещё в режиме «${MODE_TXT[fr0.mode] || fr0.mode}» — команда «Стоп» отправлена повторно` : 'команда «Стоп» отправлена');
+    everSent = true; lastSend = Date.now();
+  }
+
+  const ok = await waitFrame(s, fr => fr.mode === 1 && isFresh(fr), 150000 * K);
+  const kicked = s.closed; s.ws.close();
+  if (ok) { log('ГОТОВО: генератор подтвердил режим «Стоп»'); process.exit(0); }
+  if (kicked) {
+    reason = 'соединение перебивал вход под этим логином с другого устройства';
+    log('соединение перебили (вход под этим логином с другого устройства), повторю через 45 с');
+    await sleep(45000 * K);
+  } else {
+    reason = fresh0 ? 'генератор не перешёл в «Стоп»' : 'генератор не на связи';
+    log(reason + ', повторю через 1 мин');
+    await sleep(60000 * K);
+  }
 }
-if (!sent) fail('не удалось войти на сервер Datakom за 3 попытки — команда не отправлена');
+fail(`за ${Math.round(RETRY_MS / 60000)} мин не удалось подтвердить «Стоп»: ${reason}. ${everSent ? 'Команда отправлялась.' : 'Команда не отправлена.'} Проверьте генератор.`);
