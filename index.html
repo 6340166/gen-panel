@@ -140,6 +140,24 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .mbtn .now{font-size:13px;font-weight:700;color:#fff;background:var(--c);border-radius:20px;padding:5px 10px;white-space:nowrap}
 .mbtn.cur{background:var(--cbg);box-shadow:inset 0 0 0 2px var(--c)}
 .mnote{font-size:14px;color:var(--mute);margin:10px 4px 0;line-height:1.4}
+
+/* ---------- таймер выключения ---------- */
+.tbox{margin-top:10px}
+.tm-btn,.tm-on{display:flex;align-items:center;gap:14px;width:100%;text-align:left;border:0;border-radius:18px;padding:14px 16px;background:var(--face);box-shadow:inset 0 0 0 1px var(--rule),0 2px 0 var(--rule)}
+.tm-btn{cursor:pointer}
+.tm-btn:active{transform:translateY(1px)}
+.tm-ico{width:50px;height:50px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--ink);color:#fff}
+.tm-ico svg.i{width:26px;height:26px;stroke-width:2.1}
+.tm-btn b,.tm-on b{display:block;font-size:19px}
+.tm-btn small,.tm-on small{display:block;font-size:14px;color:var(--mute);margin-top:2px;line-height:1.35}
+.tm-on{background:#e4e7ee;box-shadow:inset 0 0 0 2px var(--ink)}
+.tm-on .mt{flex:1;min-width:0}
+.tm-cancel{border:0;background:var(--face);border-radius:12px;padding:10px 12px;font-size:15px;font-weight:650;cursor:pointer;box-shadow:inset 0 0 0 1px var(--rule)}
+.tm-note{display:block;color:var(--ink);font-weight:650;margin-top:3px}
+.t-opts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0 0 16px}
+.t-opts button{border:0;border-radius:12px;padding:14px 6px;background:var(--soft);font-size:17px;font-weight:650;cursor:pointer;color:var(--ink)}
+.t-opts button.on{background:var(--ink);color:var(--face)}
+#tsheet .link{display:block;margin:8px auto 0}
 button:disabled{opacity:.45;cursor:default}
 button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 
@@ -199,6 +217,7 @@ dialog p{margin:0 0 20px;color:var(--mute);line-height:1.45}
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13.5 2.5 5.5 13.5h6l-1 8 8-11h-6z"/></symbol>
   <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8.5 12.5V6a1.5 1.5 0 0 1 3 0v5M11.5 10.5V4.5a1.5 1.5 0 0 1 3 0v6M14.5 10.5V6.5a1.5 1.5 0 0 1 3 0v7.5a6.5 6.5 0 0 1-6.5 6.5h-.6a6 6 0 0 1-4.8-2.4L3.4 15a1.6 1.6 0 0 1 2.4-2l2.7 2.4"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4.2l2.8 1.8M9.5 2.5h5"/></symbol>
   <symbol id="i-nolink" viewBox="0 0 24 24"><path d="M3 3l18 18M5 12.5a10 10 0 0 1 4.3-2.6M19 12.5a10 10 0 0 0-2.4-1.8M8.5 16a5 5 0 0 1 6.4-.4M2 9a15 15 0 0 1 4.6-3M22 9a15 15 0 0 0-11-3.9M12 19.5v.1"/></symbol>
 </svg>
 <div id="app">
@@ -242,6 +261,27 @@ dialog p{margin:0 0 20px;color:var(--mute);line-height:1.45}
     <div class="pane" id="pane-par"></div>
   </section>
 </div>
+
+<dialog id="tsheet">
+  <h3>Выключить по таймеру</h3>
+  <div id="t-key" hidden>
+    <p>Таймер работает через GitHub, даже когда телефон выключен. Один раз вставьте сюда ключ доступа GitHub.</p>
+    <label class="field"><span>Ключ GitHub</span><input id="t-token" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="github_pat_…"></label>
+    <button class="primary" id="t-save">Сохранить ключ</button>
+    <div class="err" id="t-err" role="alert"></div>
+  </div>
+  <div id="t-pick" hidden>
+    <p id="t-text"></p>
+    <div class="t-opts" id="t-opts">
+      <button data-min="30">30 мин</button><button data-min="60">1 ч</button><button data-min="90">1,5 ч</button>
+      <button data-min="120">2 ч</button><button data-min="180">3 ч</button><button data-min="240">4 ч</button>
+      <button data-min="300">5 ч</button>
+    </div>
+    <button class="primary" id="t-ok" disabled>Выберите время</button>
+    <button class="link" id="t-rekey">Сменить ключ GitHub</button>
+  </div>
+  <button class="ghost" id="t-cancel" style="width:100%">Отмена</button>
+</dialog>
 
 <dialog id="sheet">
   <h3 id="sh-title"></h3>
@@ -299,6 +339,7 @@ const ICON = {
 const S = {
   ws:null, user:'', pass:'', keep:true, logged:false, want:false, retryT:0, fedaiT:0, failCount:0, quickDrops:0, openedAt:0,
   nodes:[], nodeIdx:0, skip:0, devs:new Map(), cur:null, tab:'ctl', lastCmd:0, pending:null, offlineNote:'',
+  timers:new Map(), cancelled:new Set(), timerErr:'',
 };
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -347,14 +388,15 @@ function connect(){
     if (!S.want) return setConn('off');
     // Сервер держит одну сессию на логин: если нас выбили, не воюем бесконечно.
     const lived = Date.now() - (S.openedAt || 0);
-    S.quickDrops = lived < 90000 ? S.quickDrops + 1 : 0;
+    S.quickDrops = timerDue() ? 0 : lived < 90000 ? S.quickDrops + 1 : 0;
     if (S.quickDrops >= 3) {
       S.want = false;
       S.offlineNote = 'Связь с сервером прервалась. Возможно, под этим же логином вошли на сайте или с другого телефона.' + (ev.reason ? ' Ответ сервера: ' + ev.reason : '');
       return setConn('off');
     }
     setConn('wait');
-    S.retryT = setTimeout(connect, 2000 + S.quickDrops * 4000);
+    // Сейчас срабатывает таймер: служба GitHub вошла под этим логином. Не выбиваем её минуту.
+    S.retryT = setTimeout(connect, timerDue() ? 60000 : 2000 + S.quickDrops * 4000);
   };
 }
 function disconnect(){ S.want = false; clearTimeout(S.retryT); if (S.ws) { const w = S.ws; S.ws = null; try { w.close(); } catch {} } }
@@ -538,7 +580,7 @@ function renderList(){
     return `<button class="card k-${s.k}" data-did="${d.did}">${listBadge(d)}
       <span class="card-b"><span class="card-name" style="display:block">${esc(nameOf(d))}</span>
       <span class="card-title" style="display:block">${esc(s.title)}</span>
-      <span class="card-sub" style="display:block">${esc(sub)}${stale ? ` <span class="stale-note">Данные устарели: ${ageText(ageSec(d))}.</span>` : ''}</span></span>
+      <span class="card-sub" style="display:block">${esc(sub)}${stale ? ` <span class="stale-note">Данные устарели: ${ageText(ageSec(d))}.</span>` : ''}${S.timers.has(d.did) ? `<span class="tm-note">Выключится в ${hhmm(S.timers.get(d.did).at)}</span>` : ''}</span></span>
       <span class="chev">${ICON.use('i-chev')}</span></button>`;
   }).join('');
 }
@@ -595,6 +637,7 @@ function renderCtl(d){
     <h2 class="sect">Режим работы</h2>
     <div class="modes">${mbtn('BA')}${mbtn('BS')}${mbtn('BT')}</div>
     ${curMode === 2 ? '<p class="mnote">Сейчас генератор переведён в ручной режим кнопками на самом контроллере. Выберите один из режимов выше, чтобы управлять им отсюда.</p>' : ''}
+    <div class="tbox">${timerBlock(d)}</div>
 
     ${ok ? `
     <h2 class="sect">Генератор</h2>
@@ -683,6 +726,96 @@ function logout(){
   $('in-pass').value = ''; $('btn-login').disabled = false; show('login');
 }
 
+/* ===== таймер выключения (GitHub Actions, см. .github/workflows/stop-timer.yml) ===== */
+const GH = location.hostname.endsWith('.github.io')
+  ? {owner: location.hostname.split('.')[0], repo: location.pathname.split('/')[1] || 'gen-panel'}
+  : {owner: '6340166', repo: 'gen-panel'};
+const WF = 'stop-timer.yml';
+const ghToken = () => localStorage.getItem('gh_token') || '';
+const hhmm = ms => new Date(ms).toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit'});
+const timerDue = () => [...S.timers.values()].some(t => Math.abs(t.at - Date.now()) < 150000);
+function leftText(ms){
+  const m = Math.max(0, Math.round(ms / 60000)), h = Math.floor(m / 60);
+  if (ms <= 0) return 'Выключается…';
+  return 'Через ' + [h ? h + ' ч' : '', m % 60 || !h ? (m % 60) + ' мин' : ''].filter(Boolean).join(' ');
+}
+async function ghApi(path, opt = {}){
+  const r = await fetch(`https://api.github.com/repos/${GH.owner}/${GH.repo}${path}`, {
+    method: opt.method || 'GET', cache: 'no-store', body: opt.body ? JSON.stringify(opt.body) : undefined,
+    headers: Object.assign({'Accept':'application/vnd.github+json', 'Authorization':'Bearer ' + ghToken(), 'X-GitHub-Api-Version':'2022-11-28'},
+      opt.body ? {'Content-Type':'application/json'} : {})});
+  if ([401, 403, 404].includes(r.status)) throw Object.assign(new Error('Ключ GitHub не подходит или у него нет прав на запуск заданий.'), {auth:true});
+  if (!r.ok) throw new Error('GitHub ответил ошибкой ' + r.status + '.');
+  return r.status === 200 || r.status === 201 ? r.json() : null;
+}
+async function refreshTimers(){
+  if (!ghToken()) return;
+  try {
+    const j = await ghApi(`/actions/workflows/${WF}/runs?per_page=30`);
+    const live = new Map();
+    for (const run of (j && j.workflow_runs) || []) {
+      if (['completed'].includes(run.status) || S.cancelled.has(run.id)) continue;
+      const m = /^stop did=(\d+) at=(\d+)$/.exec(run.display_title || '');
+      if (m && !live.has(+m[1])) live.set(+m[1], {at: +m[2] * 1000, runId: run.id});
+    }
+    // только что поставленный таймер может ещё не появиться в списке GitHub
+    for (const [did, t] of S.timers) if (!t.runId && Date.now() - t.local < 90000 && !live.has(did)) live.set(did, t);
+    S.timers = live; S.timerErr = '';
+  } catch (e) { S.timerErr = e.message; }
+  scheduleRender();
+}
+function timerBlock(d){
+  const t = S.timers.get(d.did);
+  if (t) return `<div class="tm-on"><span class="tm-ico">${ICON.use('i-clock')}</span>
+    <span class="mt"><b>Выключится в ${hhmm(t.at)}</b><small>${leftText(t.at - Date.now())}. Генератор перейдёт в «Стоп».</small></span>
+    <button class="tm-cancel" data-tcancel="${d.did}">Отменить</button></div>`;
+  return `<button class="tm-btn" data-timer="${d.did}" ${S.logged ? '' : 'disabled'}><span class="tm-ico">${ICON.use('i-clock')}</span>
+    <span><b>Выключить через…</b><small>${S.timerErr && ghToken() ? esc(S.timerErr) : 'Через заданное время генератор перейдёт в «Стоп» и остановится'}</small></span></button>`;
+}
+let tMin = 0;
+function openTimer(){
+  const hasKey = !!ghToken();
+  $('t-key').hidden = hasKey; $('t-pick').hidden = !hasKey;
+  $('t-err').textContent = ''; $('t-token').value = '';
+  tMin = 0; for (const b of $('t-opts').children) b.classList.remove('on');
+  $('t-ok').disabled = true; $('t-ok').textContent = 'Выберите время';
+  const d = S.devs.get(S.cur);
+  $('t-text').textContent = (d ? nameOf(d) + '. ' : '') + 'Через сколько выключить генератор?';
+  $('tsheet').showModal();
+}
+async function saveToken(){
+  const v = $('t-token').value.trim();
+  if (!v) { $('t-err').textContent = 'Вставьте ключ.'; return; }
+  const old = ghToken(); localStorage.setItem('gh_token', v);
+  $('t-save').disabled = true; $('t-err').textContent = '';
+  try { await ghApi(`/actions/workflows/${WF}`); $('t-key').hidden = true; $('t-pick').hidden = false; refreshTimers(); }
+  catch (e) { if (old) localStorage.setItem('gh_token', old); else localStorage.removeItem('gh_token'); $('t-err').textContent = e.message; }
+  finally { $('t-save').disabled = false; }
+}
+async function setTimer(){
+  const did = S.cur; if (!tMin || !did) return;
+  const at = Date.now() + tMin * 60000;
+  $('t-ok').disabled = true; $('t-ok').textContent = 'Ставлю таймер…';
+  try {
+    await ghApi(`/actions/workflows/${WF}/dispatches`, {method:'POST', body:{ref:'main', inputs:{did:String(did), stop_at:String(Math.round(at / 1000))}}});
+    S.timers.set(did, {at, runId:null, local:Date.now()});
+    $('tsheet').close(); toast('Таймер поставлен: выключится в ' + hhmm(at)); render();
+    setTimeout(refreshTimers, 8000); setTimeout(refreshTimers, 25000);
+  } catch (e) {
+    toast(e.message); $('t-ok').disabled = false; $('t-ok').textContent = 'Выключить в ' + hhmm(at);
+    if (e.auth) { $('t-key').hidden = false; $('t-pick').hidden = true; $('t-err').textContent = e.message; }
+  }
+}
+async function cancelTimer(did){
+  let t = S.timers.get(did);
+  try {
+    if (t && !t.runId) { await refreshTimers(); t = S.timers.get(did); }
+    if (!t || !t.runId) return toast('Таймер ещё запускается на GitHub. Попробуйте через 10 секунд.');
+    await ghApi(`/actions/runs/${t.runId}/cancel`, {method:'POST'});
+    S.cancelled.add(t.runId); S.timers.delete(did); toast('Таймер отменён'); render();
+  } catch (e) { toast(e.message); }
+}
+
 /* ===== события ===== */
 $('login-form').addEventListener('submit', e => { e.preventDefault(); startLogin($('in-user').value.trim(), $('in-pass').value, $('in-keep').checked); });
 $('btn-logout').addEventListener('click', logout);
@@ -703,7 +836,21 @@ document.querySelector('.tabs').addEventListener('click', e => {
   $('pane-ctl').classList.toggle('on', S.tab === 'ctl'); $('pane-par').classList.toggle('on', S.tab === 'par');
   render();
 });
-$('pane-ctl').addEventListener('click', e => { const b = e.target.closest('[data-job]'); if (b && !b.disabled) askCmd(b.dataset.job); });
+$('pane-ctl').addEventListener('click', e => {
+  const b = e.target.closest('[data-job]'); if (b && !b.disabled) return askCmd(b.dataset.job);
+  if (e.target.closest('[data-timer]')) return openTimer();
+  const c = e.target.closest('[data-tcancel]'); if (c) cancelTimer(+c.dataset.tcancel);
+});
+$('t-opts').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  tMin = +b.dataset.min; for (const x of $('t-opts').children) x.classList.toggle('on', x === b);
+  $('t-ok').disabled = false; $('t-ok').textContent = 'Выключить в ' + hhmm(Date.now() + tMin * 60000);
+});
+$('t-ok').addEventListener('click', setTimer);
+$('t-save').addEventListener('click', saveToken);
+$('t-rekey').addEventListener('click', () => { $('t-key').hidden = false; $('t-pick').hidden = true; });
+$('t-cancel').addEventListener('click', () => $('tsheet').close());
+$('tsheet').addEventListener('click', e => { if (e.target === $('tsheet')) $('tsheet').close(); });
 $('sh-ok').addEventListener('click', doCmd);
 $('sh-cancel').addEventListener('click', () => { pendingJob = null; $('sheet').close(); });
 $('sheet').addEventListener('click', e => { if (e.target === $('sheet')) { pendingJob = null; $('sheet').close(); } });
@@ -714,8 +861,12 @@ setInterval(() => {
 setInterval(() => { if (isOn('scr-list')) renderList(); }, 15000);
 document.addEventListener('visibilitychange', () => {
   // Открыли приложение снова — это явное желание видеть данные: переподключаемся, даже если раньше сдались.
-  if (document.visibilityState === 'visible' && S.user && S.pass && (!S.ws || S.ws.readyState > 1)) reconnectNow();
+  if (document.visibilityState !== 'visible') return;
+  refreshTimers();
+  if (S.user && S.pass && (!S.ws || S.ws.readyState > 1) && !timerDue()) reconnectNow();
 });
+setInterval(() => { if (document.visibilityState === 'visible') refreshTimers(); }, 60000);
+setInterval(() => { if (S.timers.size && isOn('scr-dev')) renderDev(); }, 30000);
 
 /* ===== старт ===== */
 (function init(){
@@ -723,6 +874,7 @@ document.addEventListener('visibilitychange', () => {
   if (cred && cred.u && cred.p) { $('in-user').value = cred.u; startLogin(cred.u, cred.p, true); }
   else show('login');
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  refreshTimers();
 })();
 </script>
 </body>

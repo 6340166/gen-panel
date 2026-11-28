@@ -1,0 +1,49 @@
+# Таймер выключения генератора. Запускается из приложения кнопкой «Выключить через…».
+# Ждёт до назначенного времени и отправляет генератору команду «Стоп».
+# Новый таймер для того же генератора отменяет прежний (concurrency).
+name: Таймер выключения
+run-name: "stop did=${{ inputs.did }} at=${{ inputs.stop_at }}${{ inputs.dry_run && ' dry' || '' }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      did:
+        description: Номер устройства на сервере Datakom
+        required: true
+        type: string
+      stop_at:
+        description: Время выключения, Unix-секунды
+        required: true
+        type: string
+      dry_run:
+        description: Только проверить вход и связь, без команды
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stop-${{ inputs.did }}-${{ inputs.dry_run }}
+  cancel-in-progress: true
+
+jobs:
+  stop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: timer
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Ждать и выключить
+        run: node timer/stop.mjs
+        env:
+          DK_USER: ${{ secrets.DK_USER }}
+          DK_PASS: ${{ secrets.DK_PASS }}
+          DID: ${{ inputs.did }}
+          STOP_AT: ${{ inputs.stop_at }}
+          DRY_RUN: ${{ inputs.dry_run }}
