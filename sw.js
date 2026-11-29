@@ -1,6 +1,6 @@
 // Кэш оболочки приложения: страница открывается даже без сети (данные всё равно нужны онлайн).
-const CACHE = 'gen-v10';
-const FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-180.png'];
+const CACHE = 'gen-v11';
+const FILES = ['./', './index.html', './inv.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-180.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

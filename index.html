@@ -84,7 +84,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .card-sub{font-size:15px;color:var(--mute);line-height:1.35}
 .card .chev{color:var(--grey)}
 .card .badge.mb-auto{background:var(--green)} .card .badge.mb-stop{background:var(--red)}
-.card .badge.mb-force{background:#c98a00} .card .badge.mb-man{background:#5b6570} .card .badge.mb-off{background:var(--grey)}
+.card .badge.mb-grid{background:var(--blue)} .card .badge.mb-force{background:#c98a00} .card .badge.mb-man{background:#5b6570} .card .badge.mb-off{background:var(--grey)}
 .card .badge.mb-stop svg.i,.card .badge.mb-auto svg.i,.card .badge.mb-force svg.i{stroke-width:2.2}
 .hint{color:var(--mute);font-size:14px;line-height:1.45;margin:18px 2px}
 .stale-note{color:var(--red)}
@@ -212,6 +212,44 @@ dialog p{margin:0 0 20px;color:var(--mute);line-height:1.45}
 .primary.danger{background:var(--red)} .primary.go{background:var(--green)} .primary.force{background:#c98a00}
 .ghost{border:0;background:none;padding:14px;font-size:17px;color:var(--mute);cursor:pointer}
 
+/* ---------- инвертор ---------- */
+.pn.on-bat .pn-c{color:#c98a00;box-shadow:inset 0 0 0 2px #c98a00}
+.pn.on-chg .pn-c{color:var(--green);box-shadow:inset 0 0 0 2px var(--green)}
+.pw.feed.bat{background-image:repeating-linear-gradient(90deg,#c98a00 0 14px,transparent 14px 24px);background-color:#ecd9a8;animation-direction:reverse}
+.pw.feed.chg{background-image:repeating-linear-gradient(90deg,var(--green) 0 14px,transparent 14px 24px);background-color:#bfdfc7}
+.bar{height:12px;border-radius:6px;background:#dde1d9;margin:10px 0 4px;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:6px}
+.bat-box{display:block;width:100%;text-align:left;border:0;cursor:pointer;font:inherit;color:inherit}
+.bat-box:active{transform:scale(.99)}
+.bat-h{font-size:15px;line-height:1.4;margin:6px 0 10px;font-weight:600}
+.bat-cells{margin-top:8px}
+.bat-cells .cell{box-shadow:none;background:var(--soft)}
+.bat-cells .cell.c-chg b{color:var(--green)} .bat-cells .cell.c-dis b{color:#b07800}
+.bat-more{display:flex;align-items:center;justify-content:flex-end;gap:2px;margin-top:10px;font-size:14px;color:var(--mute);font-weight:600}
+.bat-more svg.i{width:18px;height:18px}
+.cap-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px;color:var(--mute);margin:-6px 2px 8px}
+.cap-row input{font:inherit;font-size:17px;font-weight:700;width:84px;padding:6px 8px;border-radius:10px;border:1px solid var(--rule);background:var(--face);color:var(--ink);text-align:center}
+.chart{background:var(--face);border-radius:16px;box-shadow:inset 0 0 0 1px var(--rule);padding:10px 8px 4px;margin-bottom:10px}
+.chart-h{font-size:14px;color:var(--mute);font-weight:600;margin:0 6px 4px}
+.ch{width:100%;height:auto;display:block;touch-action:pan-y}
+.ch-band{fill:#f3e3b8}
+.ch-grid{stroke:#e3e6df;stroke-width:1}
+.ch-zero{stroke:#9aa2a9;stroke-width:1}
+.ch-t{font-size:10px;fill:var(--mute);font-family:inherit}
+.ch-line{fill:none;stroke:var(--ink);stroke-width:1.6;stroke-linejoin:round}
+.ch-line.thin{stroke-width:1;stroke:#5b6570}
+.ch-up{fill:#9fd0ab} .ch-dn{fill:#e8b955}
+.ch-cur{stroke:var(--blue);stroke-width:1.4}
+.chart-read{min-height:2.8em;font-size:15px;line-height:1.4;margin:0 2px 8px;color:var(--ink)}
+.chart-legend{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute);margin:0 2px 8px}
+.chart-legend .lg-band{width:18px;height:12px;border-radius:3px;background:#f3e3b8;flex:none}
+.inv-set{margin-top:22px}
+.inv-set summary{font-size:15px;color:var(--mute);font-weight:600;cursor:pointer;padding:10px 2px;list-style:none}
+.inv-set summary::before{content:'▸ '} .inv-set[open] summary::before{content:'▾ '}
+.inv-set summary::-webkit-details-marker{display:none}
+.util-opts{margin:12px 0 2px}
+.inv-out{display:block;margin:26px auto 0}
+
 #toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--ink);color:var(--face);padding:12px 18px;border-radius:12px;font-size:15px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:90vw;text-align:center;z-index:20}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
@@ -254,6 +292,7 @@ dialog p{margin:0 0 20px;color:var(--mute);line-height:1.45}
     </div>
     <p class="netnote" id="netnote-list"></p>
     <button class="reconnect" id="reconnect-list">Подключиться снова</button>
+    <div class="cards" id="inv-slot" style="margin-bottom:12px"></div>
     <div class="cards" id="cards"></div>
     <p class="hint" id="list-hint">Загружаю список генераторов…</p>
   </section>
@@ -272,7 +311,44 @@ dialog p{margin:0 0 20px;color:var(--mute);line-height:1.45}
     <div class="pane on" id="pane-ctl"></div>
     <div class="pane" id="pane-par"></div>
   </section>
+
+  <section id="scr-inv" class="screen">
+    <div class="top">
+      <button class="icon-btn" id="inv-back" aria-label="К списку"><svg class="i"><use href="#i-back"/></svg></button>
+      <h1>Инвертор</h1>
+    </div>
+    <div id="pane-inv"></div>
+  </section>
+
+  <section id="scr-bat" class="screen">
+    <div class="top">
+      <button class="icon-btn" id="bat-back" aria-label="К инвертору"><svg class="i"><use href="#i-back"/></svg></button>
+      <h1>Батарея</h1>
+    </div>
+    <div id="pane-bat"></div>
+  </section>
 </div>
+
+<dialog id="inv-login">
+  <h3>Инвертор SmartESS</h3>
+  <p>Войдите с тем же логином и паролем, что в приложении SmartESS. Пароль в открытом виде на телефоне не хранится.</p>
+  <form id="iv-form" autocomplete="on">
+    <label class="field"><span>Логин SmartESS</span><input id="iv-user" name="ess-user" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+    <label class="field"><span>Пароль</span><input id="iv-pass" name="ess-pass" type="password" autocomplete="current-password" required></label>
+    <button class="primary" id="iv-go" type="submit">Войти</button>
+    <div class="err" id="iv-err" role="alert"></div>
+  </form>
+  <button class="ghost" id="iv-cancel" style="width:100%">Отмена</button>
+</dialog>
+
+<dialog id="isheet">
+  <h3 id="ish-title"></h3>
+  <p id="ish-text"></p>
+  <div class="sheet-btns">
+    <button class="primary" id="ish-ok"></button>
+    <button class="ghost" id="ish-cancel">Отмена</button>
+  </div>
+</dialog>
 
 <dialog id="tsheet">
   <h3>Выключить по таймеру</h3>
@@ -970,5 +1046,6 @@ setInterval(() => { if (S.timers.size && isOn('scr-dev')) renderDev(); }, 30000)
   startLogin(cred.u, cred.p, true);
 })();
 </script>
+<script src="inv.js"></script>
 </body>
 </html>
