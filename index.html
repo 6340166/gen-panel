@@ -97,6 +97,14 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .grp{font-size:15px;font-weight:650;color:var(--mute);margin:12px 4px 6px}
 .hint{color:var(--mute);font-size:14px;line-height:1.45;margin:18px 2px}
 .stale-note{color:var(--red)}
+/* давно нет связи: всё серое, чтобы было видно, что данные старые */
+.k-old .badge{background:var(--grey)}
+.card.k-old .card-title,.hero.k-old .hero-title{color:var(--mute)}
+.old-note{font-size:15px;line-height:1.4;color:var(--red);margin-top:12px}
+.dead .path,.dead .hero-mode,.dead .box,.dead .engine{filter:grayscale(1);opacity:.55}
+.dead .mbtn.cur{background:var(--face);box-shadow:inset 0 0 0 1px var(--rule),0 2px 0 var(--rule)}
+.dead .mbtn{filter:grayscale(1);opacity:.6}
+.sh-warn{color:var(--red);font-weight:600;line-height:1.4;margin:-6px 0 18px}
 
 /* ---------- вкладки ---------- */
 .tabs{display:grid;grid-template-columns:1fr 1fr;background:#d6dad2;border-radius:12px;padding:4px;margin-bottom:14px}
@@ -402,6 +410,7 @@ dialog p{margin:0 0 20px;color:var(--mute);line-height:1.45}
 <dialog id="sheet">
   <h3 id="sh-title"></h3>
   <p id="sh-text"></p>
+  <p id="sh-warn" class="sh-warn" hidden></p>
   <div class="sheet-btns">
     <button class="primary" id="sh-ok"></button>
     <button class="ghost" id="sh-cancel">Отмена</button>
@@ -670,7 +679,7 @@ function ageText(s){
   return 'обновлено ' + Math.round(s / 86400) + ' дн назад';
 }
 const hasData = d => !!(d.dv && d.dv.byteLength >= 600);
-const isStale = d => d.clr === 0 || ageSec(d) > 180;
+const isStale = d => d.clr === 0 || ageSec(d) > 300;
 const avg3 = (d, a, b, c) => { const v = [val(d,a), val(d,b), val(d,c)].filter(Number.isFinite); return v.length ? v.reduce((x,y)=>x+y,0) / v.length : NaN; };
 
 /* Состояние простыми словами */
@@ -721,7 +730,7 @@ function renderList(){
   $('list-hint').hidden = !!list.length;
   $('cards').innerHTML = list.map(d => {
     const s = status(d), stale = hasData(d) && isStale(d);
-    return `<button class="card k-${s.k}" data-did="${d.did}">${listBadge(d)}
+    return `<button class="card k-${stale ? 'old' : s.k}" data-did="${d.did}">${listBadge(d)}
       <span class="card-b"><span class="card-name" style="display:block">${esc(nameOf(d))}</span>
       <span class="card-title" style="display:block">${esc(s.title)}</span>
       <span class="card-sub" style="display:block">${esc(s.k === 'off' ? s.sub : `Режим «${s.mode}». ${s.k === 'run' || s.k === 'grid' || s.k === 'dark' ? s.sub : ''}`)}${stale ? ` <span class="stale-note">Данные устарели: ${ageText(ageSec(d))}.</span>` : ''}${listTimerNote(d)}</span></span>
@@ -767,11 +776,14 @@ function renderCtl(d){
       <tr><th>Напряжение</th>${tri(p+'L1',p+'L2',p+'L3',0)}<td class="u">В</td></tr>
       <tr><th>Ток</th>${tri(p+'I1',p+'I2',p+'I3',1)}<td class="u">А</td></tr></tbody></table>`;
 
+  const old = ok && stale;
+  $('pane-ctl').classList.toggle('dead', stale);
   $('pane-ctl').innerHTML = `
-    <div class="hero k-${s.k}">
+    <div class="hero k-${old ? 'old' : s.k}">
       <div class="hero-h">${badge(s)}<div><div class="hero-title">${esc(s.title)}</div>
         ${s.sub && s.k !== 'off' ? `<div class="hero-sub">${esc(s.sub)}</div>` : ''}
         ${ok ? `<span class="hero-mode">Режим «${s.mode}»</span>` : ''}</div></div>
+      ${old ? `<div class="old-note">Генератор давно не выходил на связь. Здесь то, что было ${esc(ageText(ageSec(d)).replace(/^обновлено /, ''))}, сейчас может быть иначе.</div>` : ''}
       ${ok ? powerPath(d) : `<div class="hero-sub" style="margin-top:12px">Генератор сейчас не присылает данные. Команды могут не дойти.</div>`}
       ${pend ? `<div class="pending"><span class="spinner"></span>Команда «${CMDS[pend.job].name}» отправлена. Ждём ответа генератора, обычно до 30 секунд.</div>` : ''}
       ${ok && al.warn.length ? `<div class="alarms"><h4>Предупреждения</h4><ul>${al.warn.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
@@ -839,6 +851,9 @@ function askCmd(job){
   pendingJob = job;
   $('sh-title').textContent = c.title;
   $('sh-text').textContent = nameOf(d) + '. ' + c.text;
+  const off = !hasData(d) || isStale(d);
+  $('sh-warn').hidden = !off;
+  $('sh-warn').textContent = off ? 'Генератор не на связи (' + ageText(ageSec(d)) + '). Команда, скорее всего, не дойдёт.' : '';
   const ok = $('sh-ok'); ok.textContent = c.ok; ok.className = 'primary ' + (c.okCls || '');
   $('sheet').showModal();
 }
