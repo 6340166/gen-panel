@@ -1077,7 +1077,15 @@ setInterval(() => { if (S.timers.size && isOn('scr-dev')) renderDev(); }, 30000)
 
 /* ===== старт ===== */
 (async function init(){
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    // Новая версия: при возврате в приложение проверяем обновление и, когда оно встало, перезагружаем страницу.
+    const had = !!navigator.serviceWorker.controller; let upd = false;
+    const reloadIfFree = () => { if (upd && !document.querySelector('dialog[open]')) location.reload(); };
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) { upd = true; reloadIfFree(); } });
+    navigator.serviceWorker.register('sw.js').then(reg => {
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { reloadIfFree(); reg.update().catch(() => {}); } });
+    }).catch(() => {});
+  }
   let cred = null; try { cred = JSON.parse(localStorage.getItem('dk_cred') || 'null'); } catch {}
   if (!(cred && cred.u && cred.p)) { show('login'); refreshTimers(); return; }
   $('in-user').value = cred.u;
