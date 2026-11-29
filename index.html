@@ -681,6 +681,8 @@ function status(d){
   let s;
   if (shut.length) s = {k:'alarm', title:'Авария', sub:shut.join(', '), icon:'i-warn'};
   else if (st >= 1 && st <= 5) s = {k:'start', title:'Запускается…', sub:STATES[st], gen:true};
+  else if ((st === 6 || st === 7) && !l.genCB) s = {k:'run', title:'Прогревается',
+      sub: mode === 8 || (mode === 4 && !l.mainsOk) ? 'После прогрева подключит нагрузку' : 'Идёт прогрев двигателя', gen:true};
   else if (st >= 21 && st <= 25) s = {k:'stop', title: st <= 22 ? 'Охлаждается' : 'Останавливается', sub: st <= 22 ? 'Двигатель скоро остановится' : '', gen:true};
   else if ((rpm > 300) || (st >= 6 && st <= 20)) s = {k:'run', title: l.genCB ? 'Работает, ' + fmt(p, 1) + ' кВт' : 'Работает без нагрузки',
       sub: l.genCB ? 'Питание идёт от генератора' : (l.mainsCB ? 'Питание идёт от сети' : 'Нагрузка не подключена'), gen:true};
