@@ -86,6 +86,15 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .card .badge.mb-auto{background:var(--green)} .card .badge.mb-stop{background:var(--red)}
 .card .badge.mb-grid{background:var(--blue)} .card .badge.mb-force{background:#c98a00} .card .badge.mb-man{background:#5b6570} .card .badge.mb-off{background:var(--grey)}
 .card .badge.mb-stop svg.i,.card .badge.mb-auto svg.i,.card .badge.mb-force svg.i{stroke-width:2.2}
+/* список — чуть плотнее, чтобы генераторы и инвертор помещались на экран телефона */
+#scr-list .top{padding:12px 0 10px}
+#scr-list .cards{gap:10px}
+#scr-list{padding-bottom:12px}
+#scr-list .card{padding:11px 14px}
+#scr-list .card-title{margin:1px 0 2px}
+.hint[hidden]{display:none}
+/* инвертор — отдельная группа внизу */
+.grp{font-size:15px;font-weight:650;color:var(--mute);margin:12px 4px 6px}
 .hint{color:var(--mute);font-size:14px;line-height:1.45;margin:18px 2px}
 .stale-note{color:var(--red)}
 
@@ -306,9 +315,9 @@ dialog p{margin:0 0 20px;color:var(--mute);line-height:1.45}
     </div>
     <p class="netnote" id="netnote-list"></p>
     <button class="reconnect" id="reconnect-list">Подключиться снова</button>
-    <div class="cards" id="inv-slot" style="margin-bottom:12px"></div>
     <div class="cards" id="cards"></div>
     <p class="hint" id="list-hint">Загружаю список генераторов…</p>
+    <div id="inv-slot"></div>
   </section>
 
   <section id="scr-dev" class="screen">
@@ -706,14 +715,14 @@ function listTimerNote(d){
 function renderList(){
   if (!isOn('scr-list')) return;
   const list = sortedDevs();
-  $('list-hint').textContent = list.length ? 'Данные с генераторов приходят примерно раз в 30 секунд.' : 'Загружаю список генераторов…';
+  $('list-hint').textContent = list.length ? '' : 'Загружаю список генераторов…';
+  $('list-hint').hidden = !!list.length;
   $('cards').innerHTML = list.map(d => {
     const s = status(d), stale = hasData(d) && isStale(d);
-    const sub = s.k === 'off' ? s.sub : `Режим «${s.mode}». ${s.k === 'run' || s.k === 'grid' || s.k === 'dark' ? s.sub : ''}`;
     return `<button class="card k-${s.k}" data-did="${d.did}">${listBadge(d)}
       <span class="card-b"><span class="card-name" style="display:block">${esc(nameOf(d))}</span>
       <span class="card-title" style="display:block">${esc(s.title)}</span>
-      <span class="card-sub" style="display:block">${esc(sub)}${stale ? ` <span class="stale-note">Данные устарели: ${ageText(ageSec(d))}.</span>` : ''}${listTimerNote(d)}</span></span>
+      <span class="card-sub" style="display:block">${esc(s.k === 'off' ? s.sub : `Режим «${s.mode}». ${s.k === 'run' || s.k === 'grid' || s.k === 'dark' ? s.sub : ''}`)}${stale ? ` <span class="stale-note">Данные устарели: ${ageText(ageSec(d))}.</span>` : ''}${listTimerNote(d)}</span></span>
       <span class="chev">${ICON.use('i-chev')}</span></button>`;
   }).join('');
 }

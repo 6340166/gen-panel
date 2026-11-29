@@ -276,18 +276,19 @@ function ivRender(){
 
 function ivRenderCard(){
   const slot = $('inv-slot'); if (!slot) return;
+  const head = '<h2 class="grp">Инвертор и батарея</h2>';
   if (!ivOn()) {
-    slot.innerHTML = `<button class="card inv-add" data-inv="login"><span class="badge mb-off">${BAT_ICON}</span>
+    slot.innerHTML = head + `<div class="cards"><button class="card inv-add" data-inv="login"><span class="badge mb-off">${BAT_ICON}</span>
       <span class="card-b"><span class="card-name" style="display:block">Инвертор</span>
       <span class="card-title" style="display:block">Подключить</span>
       <span class="card-sub" style="display:block">Войти в SmartESS, чтобы видеть свет и батарею</span></span>
-      <span class="chev">${ICON.use('i-chev')}</span></button>`;
+      <span class="chev">${ICON.use('i-chev')}</span></button></div>`;
     return;
   }
   const s = ivStatus(), r = ivCur(), soc = ivSoc(), h = ivHours();
   let sub = s.sub;
   if (r && ivFresh(r) && s.k !== 'alarm') {
-    sub = (soc ? 'Батарея ≈ ' + Math.round(soc.f * 100) + ' %' : '') +
+    sub = (soc ? 'Батарея ≈ ' + Math.round(soc.f * 100) + ' %' : '') +
       (ivOnBat(r) && h != null ? ', хватит ' + ivHoursText(h) : '') + '. Дом ' + ivW(r.w) + (ivOnBat(r) ? ' от батареи.' : ' от сети.');
   }
   const wr = r && ivWarn(r), wl = wr ? Math.max(wr.inLv, wr.outLv) : 0;
@@ -295,11 +296,11 @@ function ivRenderCard(){
     (wr.outLv ? 'Дом ≈ ' + fmt(wr.a.out) + ' А из ' + wr.L.outA + ' на выходе — снизьте нагрузку. ' : '') + sub;
   const color = wl === 2 ? 'mb-stop' : wl ? 'mb-force' : s.k === 'grid' ? 'mb-grid' : s.k === 'dark' ? 'mb-force' : s.k === 'alarm' ? 'mb-stop' : 'mb-off';
   const title = wl ? (wl === 2 ? 'Автомат на пределе' : 'Близко к пределу автомата') : s.title;
-  slot.innerHTML = `<button class="card k-${wl === 2 ? 'alarm' : wl ? 'dark' : s.k === 'grid' ? 'inv' : s.k}" data-inv="open"><span class="badge ${color}">${BAT_ICON}</span>
+  slot.innerHTML = head + `<div class="cards"><button class="card k-${wl === 2 ? 'alarm' : wl ? 'dark' : s.k === 'grid' ? 'inv' : s.k}" data-inv="open"><span class="badge ${color}">${BAT_ICON}</span>
     <span class="card-b"><span class="card-name" style="display:block">Инвертор</span>
     <span class="card-title" style="display:block">${esc(title)}</span>
     <span class="card-sub" style="display:block">${esc(sub)}</span></span>
-    <span class="chev">${ICON.use('i-chev')}</span></button>`;
+    <span class="chev">${ICON.use('i-chev')}</span></button></div>`;
 }
 
 function ivPath(r){
