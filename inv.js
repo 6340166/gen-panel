@@ -307,7 +307,7 @@ function ivPath(r){
   const grid = ivGrid(r), bat = ivOnBat(r), chg = !bat && r.ic > 1, soc = ivSoc();
   return `<div class="path" aria-hidden="true">
     <div class="pn ${grid ? 'on-grid' : ''}"><span class="pn-c">${ICON.use('i-tower')}</span><span class="pn-l">Сеть</span>
-      <span class="pn-v num">${grid ? fmt(r.vin) + ' В' : 'нет'}</span></div>
+      <span class="pn-v num">${grid && !bat ? '≈ ' + ivW(r.w + (chg ? r.ic * r.vb / 0.92 : 0)) : grid ? fmt(r.vin) + ' В' : 'нет'}</span></div>
     <div class="pw ${grid && !bat ? 'feed grid' : ''}"></div>
     <div class="pn on-load"><span class="pn-c">${ICON.use('i-house')}</span><span class="pn-l">Дом</span>
       <span class="pn-v num">${ivW(r.w)}</span></div>
