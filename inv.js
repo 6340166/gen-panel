@@ -93,7 +93,7 @@ function ivRow(get){
     t: ivTime(get('Timestamp')), st: get('Working State') || '',
     vin: ivNum(get('AC Input Voltage')), fin: ivNum(get('AC Input Frequency')),
     vb: ivNum(get('Battery Voltage')), ic: ivNum(get('Battery Charging Current')) || 0, id: ivNum(get('Battery Discharge Current')) || 0,
-    w: ivNum(get('Output Active Power')), load: ivNum(get('AC Output Load')), vout: ivNum(get('Output Voltage')),
+    w: ivNum(get('Output Active Power')), va: ivNum(get('Output Apparent Power')), load: ivNum(get('AC Output Load')), vout: ivNum(get('Output Voltage')),
     nomW: ivNum(get('Nonimal Output Active Power')), utilA: ivNum(get('Max Utility Charge Current')),
     cut: ivNum(get('Low Battery Cut-off Voltage')),
   };
@@ -201,6 +201,56 @@ function ivStatus(){
   return {k: 'alarm', title: 'Дом без питания', sub: 'Нет ни сети, ни питания от батареи'};
 }
 
+/* ---------- автоматы на входе и выходе инвертора ----------
+   Автомат срабатывает по току. Ток выхода = полная мощность нагрузки / напряжение выхода.
+   Ток входа (когда дом на сети) = нагрузка дома транзитом + зарядка батареи от сети (мощность зарядки / КПД ≈ 0,92). */
+const ivLim = () => ({inA: IV.cfg.limIn > 0 ? IV.cfg.limIn : 32, outA: IV.cfg.limOut > 0 ? IV.cfg.limOut : 25});
+function ivAmps(r, chgA){
+  const s = Number.isFinite(r.va) && r.va > 0 ? r.va : (r.w || 0);
+  const vo = r.vout > 150 ? r.vout : 230, vi = r.vin > 150 ? r.vin : 230;
+  const onGrid = ivGrid(r) && !ivOnBat(r);
+  const chgW = onGrid ? (chgA == null ? r.ic : chgA) * r.vb / 0.92 : 0;
+  return {s, chgW, out: s / vo, in: onGrid ? (s + chgW) / vi : 0, vi, onGrid};
+}
+const ivLv = x => x >= 0.95 ? 2 : x >= 0.8 ? 1 : 0;
+function ivWarn(r){
+  if (!r || !ivFresh(r)) return null;
+  const a = ivAmps(r), L = ivLim();
+  const util = IV.util && IV.util.at > r.t ? IV.util.a : r.utilA;
+  const full = Number.isFinite(util) && a.onGrid && r.ic < util - 5 ? ivAmps(r, util) : null; // если зарядка пойдёт на полный ток
+  // Какой ток зарядки от сети уложит вход в 80 % автомата при нынешней нагрузке дома.
+  let rec = null;
+  if (a.onGrid) {
+    const maxA = (0.8 * L.inA * a.vi - a.s) * 0.92 / r.vb;
+    rec = ESS.UTIL_A.filter(x => x <= maxA).pop() ?? null;
+    if (rec != null && Number.isFinite(util) && rec >= util) rec = null;
+  }
+  return {a, L, util, full, rec, inLv: ivLv(a.in / L.inA), outLv: ivLv(a.out / L.outA), fullLv: full ? ivLv(full.in / L.inA) : 0};
+}
+function ivWarnHtml(r){
+  const w = ivWarn(r); if (!w || (!w.inLv && !w.outLv)) return '';
+  const near = lv => lv === 2 ? 'на пределе' : 'близко к пределу';
+  const chg = w.a.chgW > 50;
+  let s = '';
+  if (w.inLv) s += `<div class="limit-warn lv${w.inLv}"><b>Из сети ≈ ${fmt(w.a.in)} А — ${near(w.inLv)} автомата ${w.L.inA} А на входе.</b>
+    Дом ≈ ${fmt(w.a.s / w.a.vi)} А${chg ? ', зарядка батареи ≈ ' + fmt(w.a.chgW / w.a.vi) + ' А' : ''}. Снизьте нагрузку${chg ? ' или ток зарядки от сети' + (w.rec != null ? ' (до ' + w.rec + ' А)' : '') : ''}.
+    ${chg ? '<button class="tm-cancel" data-inv="util">Изменить ток зарядки</button>' : ''}</div>`;
+  if (w.outLv) s += `<div class="limit-warn lv${w.outLv}"><b>Дом берёт ≈ ${fmt(w.a.out)} А — ${near(w.outLv)} автомата ${w.L.outA} А на выходе инвертора.</b> Снизьте нагрузку.</div>`;
+  return s;
+}
+function ivBreakers(r){
+  const w = ivWarn(r); if (!w) return '';
+  const row = (name, v, lim, lv, note) => `<div class="brk"><div class="brk-h"><span>${name}</span><b class="num">≈ ${fmt(v)} <small>из ${lim} А</small></b></div>
+    <div class="bar"><i style="width:${Math.min(100, Math.round(v / lim * 100))}%;background:${lv === 2 ? 'var(--red)' : lv ? 'var(--amber-led)' : 'var(--blue)'}"></i></div>${note || ''}</div>`;
+  const chg = w.a.chgW > 50;
+  const inNote = w.a.onGrid ? `<div class="box-sub num">Дом ≈ ${fmt(w.a.s / w.a.vi)} А${chg ? ', зарядка батареи ≈ ' + fmt(w.a.chgW / w.a.vi) + ' А' : ''}</div>` : '<div class="box-sub">Сеть сейчас не используется</div>';
+  const fullNote = w.full && w.fullLv ? `<div class="box-sub brk-note">Если зарядка пойдёт на полный ток ${w.util} А (например, после отключения света), из сети будет ≈ ${fmt(w.full.in)} А — ${w.fullLv === 2 ? 'может выбить автомат' : 'близко к пределу'}.${w.rec != null ? ' Безопаснее поставить ' + w.rec + ' А.' : ''}</div>` : '';
+  return `<h2 class="sect">Автоматы</h2><div class="box">
+    ${row('На входе, из сети', w.a.in, w.L.inA, w.inLv, inNote)}${fullNote}
+    ${row('На выходе, дом', w.a.out, w.L.outA, w.outLv)}
+    <div class="box-sub brk-note">Данные приходят раз в 5 минут — короткие всплески между ними не видны.</div></div>`;
+}
+
 /* ---------- обновление ---------- */
 async function ivRefresh(force){
   if (!ivOn() || IV.loading) return;
@@ -220,7 +270,7 @@ const BAT_ICON = '<svg class="i" viewBox="0 0 24 24"><rect x="2.5" y="7" width="
 function ivRender(){
   ivRenderCard(); if (isOn('scr-inv')) ivRenderMain();
   // не перерисовываем, пока вводят ёмкость — иначе поле ввода пропадёт из-под пальцев
-  if (isOn('scr-bat') && document.activeElement !== $('inv-cap')) ivRenderBat();
+  if (isOn('scr-bat') && !['inv-cap', 'inv-lim-in', 'inv-lim-out'].includes(document.activeElement && document.activeElement.id)) ivRenderBat();
 }
 
 function ivRenderCard(){
@@ -239,10 +289,14 @@ function ivRenderCard(){
     sub = (soc ? 'Батарея ≈ ' + Math.round(soc.f * 100) + ' %' : '') +
       (ivOnBat(r) && h != null ? ', хватит ' + ivHoursText(h) : '') + '. Дом ' + ivW(r.w) + (ivOnBat(r) ? ' от батареи.' : ' от сети.');
   }
-  const color = s.k === 'grid' ? 'mb-grid' : s.k === 'dark' ? 'mb-force' : s.k === 'alarm' ? 'mb-stop' : 'mb-off';
-  slot.innerHTML = `<button class="card k-${s.k === 'grid' ? 'inv' : s.k}" data-inv="open"><span class="badge ${color}">${BAT_ICON}</span>
+  const wr = r && ivWarn(r), wl = wr ? Math.max(wr.inLv, wr.outLv) : 0;
+  if (wl) sub = (wr.inLv ? 'Из сети ≈ ' + fmt(wr.a.in) + ' А из ' + wr.L.inA + ' — снизьте нагрузку. ' : '') +
+    (wr.outLv ? 'Дом ≈ ' + fmt(wr.a.out) + ' А из ' + wr.L.outA + ' на выходе — снизьте нагрузку. ' : '') + sub;
+  const color = wl === 2 ? 'mb-stop' : wl ? 'mb-force' : s.k === 'grid' ? 'mb-grid' : s.k === 'dark' ? 'mb-force' : s.k === 'alarm' ? 'mb-stop' : 'mb-off';
+  const title = wl ? (wl === 2 ? 'Автомат на пределе' : 'Близко к пределу автомата') : s.title;
+  slot.innerHTML = `<button class="card k-${wl === 2 ? 'alarm' : wl ? 'dark' : s.k === 'grid' ? 'inv' : s.k}" data-inv="open"><span class="badge ${color}">${BAT_ICON}</span>
     <span class="card-b"><span class="card-name" style="display:block">Инвертор</span>
-    <span class="card-title" style="display:block">${esc(s.title)}</span>
+    <span class="card-title" style="display:block">${esc(title)}</span>
     <span class="card-sub" style="display:block">${esc(sub)}</span></span>
     <span class="chev">${ICON.use('i-chev')}</span></button>`;
 }
@@ -293,6 +347,7 @@ function ivRenderMain(){
       <div class="hero-h"><span class="badge">${BAT_ICON}</span><div><div class="hero-title">${esc(s.title)}</div>
         <div class="hero-sub">${esc(s.sub)}</div></div></div>
       ${ivPath(r)}
+      ${ivWarnHtml(r)}
       <div class="hero-age"><span class="${fresh ? '' : 'stale'}" id="inv-age">данные ${ivAge(r.t)}</span><span>обновляются раз в 5 мин</span></div>
       ${IV.err ? `<div class="hero-sub" style="margin-top:8px;color:var(--red)">${esc(IV.err)}</div>` : ''}
     </div>
@@ -303,6 +358,8 @@ function ivRenderMain(){
       <div class="box-sub num">Загрузка инвертора ${fmt(r.load)} % из ${ivW(r.nomW)}</div>
       ${!bat && grid && r.ic > 1 ? `<div class="box-sub num">Всего из сети ≈ ${ivW(r.w + chgW)}: дом и зарядка батареи ≈ ${ivW(chgW)}</div>` : ''}
     </div>
+
+    ${ivBreakers(r)}
 
     <h2 class="sect">Батарея</h2>
     ${ivBatBlock(r, true)}
@@ -338,6 +395,12 @@ function ivRenderBat(){
         ${IV.pend ? `<div class="pending"><span class="spinner"></span>Отправлено ${IV.pend.a} А. Ждём подтверждения инвертора…</div>` : ''}
         <div class="t-opts util-opts">${ESS.UTIL_A.map(a => `<button data-util="${a}" class="${a === utilNow ? 'on' : ''}" ${IV.pend ? 'disabled' : ''}>${a} А</button>`).join('')}</div>
       </div>
+      <div class="box">
+        <div class="box-h"><h3>Автоматы для предупреждений</h3></div>
+        <div class="box-sub">Приложение предупреждает, когда ток подходит к 80 % номинала. Хранится только на этом телефоне.</div>
+        <label class="cap-row lim-row">На входе инвертора <input id="inv-lim-in" type="number" inputmode="numeric" min="6" max="125" value="${ivLim().inA}"> А</label>
+        <label class="cap-row lim-row">На выходе инвертора <input id="inv-lim-out" type="number" inputmode="numeric" min="6" max="125" value="${ivLim().outA}"> А</label>
+      </div>
     </details>`;
   ivBindChart();
 }
@@ -359,8 +422,8 @@ function ivCharts(){
     for (let t = d.getTime() + 3600e3; t < now; t += 3600e3) { const hh = new Date(t).getHours(); if (hh % 6) continue;
       s += `<line x1="${X(t).toFixed(1)}" x2="${X(t).toFixed(1)}" y1="4" y2="${H - 18}" class="ch-grid"/><text x="${X(t).toFixed(1)}" y="${H - 4}" class="ch-t" text-anchor="middle">${String(hh).padStart(2, '0')}:00</text>`; }
     return s; };
-  const one = ({key, get, unit, H = 120, min, max, dec = 0, split}) => {
-    const vals = rows.map(get).filter(Number.isFinite);
+  const one = ({key, get, get2, refs = [], H = 120, min, max, dec = 0, split}) => {
+    const vals = rows.map(get).concat(get2 ? rows.map(get2) : [], refs.map(x => x.v)).filter(Number.isFinite);
     let lo = Math.min(...vals), hi = Math.max(...vals);
     if (min != null) lo = Math.min(lo, min); if (max != null) hi = Math.max(hi, max);
     if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
@@ -379,17 +442,26 @@ function ivCharts(){
         if (open) d += `L${lastX} ${Y(0).toFixed(1)}Z`; return d; };
       up = `<path d="${area(v => Math.max(0, v))}" class="ch-up"/>`; dn = `<path d="${area(v => Math.min(0, v))}" class="ch-dn"/>`;
     }
+    let line2 = '', seg2 = '';
+    if (get2) rows.forEach((x, i) => { const v = get2(x); if (!Number.isFinite(v)) return;
+      const gap = i && x.t - rows[i - 1].t > 15 * 60e3;
+      line2 += (seg2 === '' || gap ? 'M' : 'L') + X(x.t).toFixed(1) + ' ' + Y(v).toFixed(1); seg2 = 'x'; });
+    const refSvg = refs.map(f => `<line x1="${L}" x2="${W - Rr}" y1="${Y(f.v).toFixed(1)}" y2="${Y(f.v).toFixed(1)}" class="ch-ref ${f.cls}"/>
+      <text x="${W - Rr - 2}" y="${(Y(f.v) - 3).toFixed(1)}" class="ch-t ch-reft ${f.cls}" text-anchor="end">${f.label}</text>`).join('');
     const lab = v => `<text x="${L - 4}" y="${(Y(v) + 4).toFixed(1)}" class="ch-t" text-anchor="end">${fmt(v, dec)}</text>`;
     return `<div class="chart"><div class="chart-h">${key}</div>
-      <svg viewBox="0 0 ${W} ${H}" data-h="${H}" class="ch" data-key="${key}">
+      <svg viewBox="0 0 ${W} ${H}" data-h="${H}" class="ch">
       ${bands(H)}${ticks(H)}
       ${split ? `<line x1="${L}" x2="${W - Rr}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" class="ch-zero"/>` : ''}
       ${lab(hi - pad)}${lab(split ? lo + pad : lo)}
-      ${up}${dn}<path d="${line}" class="ch-line ${split ? 'thin' : ''}"/>
+      ${refSvg}${up}${dn}<path d="${line}" class="ch-line ${split ? 'thin' : ''} ${get2 ? 'in' : ''}"/>${get2 ? `<path d="${line2}" class="ch-line out"/>` : ''}
       <line class="ch-cur" x1="0" x2="0" y1="4" y2="${H - 18}" style="display:none"/></svg></div>`;
   };
   return `<p class="chart-legend"><i class="lg-band"></i>Полосой отмечено время, когда дом питался от батареи.</p>` +
     one({key: 'Нагрузка дома, Вт', get: x => x.w, min: 0}) +
+    one({key: '<span class="lg-in">Из сети</span> и <span class="lg-out">на дом</span>, А. Пунктир — автоматы',
+      get: x => ivAmps(x).in, get2: x => ivAmps(x).out, min: 0,
+      refs: [{v: ivLim().inA, cls: 'in', label: 'вход ' + ivLim().inA + ' А'}, {v: ivLim().outA, cls: 'out', label: 'выход ' + ivLim().outA + ' А'}]}) +
     one({key: 'Ток батареи, А: вверх — зарядка, вниз — разряд', get: x => x.ic - x.id, split: true}) +
     one({key: 'Напряжение батареи, В', get: x => x.vb, dec: 1});
 }
@@ -405,7 +477,7 @@ function ivBindChart(){
     const px = L + (best.t - IV.chartFrom) / (IV.chartTo - IV.chartFrom) * (W - L - Rr);
     for (const l of box.querySelectorAll('.ch-cur')) { l.setAttribute('x1', px); l.setAttribute('x2', px); l.style.display = ''; }
     $('chart-read').innerHTML = `<b>${ivHm(best.t)}</b> ${ivOnBat(best) ? 'от батареи' : 'от сети'}. Дом ${ivW(best.w)}, ` +
-      (best.ic > 0 ? `зарядка ${fmt(best.ic)} А` : best.id > 0 ? `разряд ${fmt(best.id)} А` : 'ток 0 А') + `, ${fmt(best.vb, 1)} В`;
+      `из сети ≈ ${fmt(ivAmps(best).in)} А, на дом ≈ ${fmt(ivAmps(best).out)} А, ` + (best.ic > 0 ? `зарядка ${fmt(best.ic)} А` : best.id > 0 ? `разряд ${fmt(best.id)} А` : 'ток 0 А') + `, ${fmt(best.vb, 1)} В`;
   };
   box.addEventListener('pointerdown', pick); box.addEventListener('pointermove', e => { if (e.buttons || e.pointerType !== 'mouse') pick(e); });
 }
@@ -466,6 +538,7 @@ document.addEventListener('click', e => {
     if (k === 'login') { $('iv-err').textContent = ''; if (IV.cfg.usr) $('iv-user').value = IV.cfg.usr; $('inv-login').showModal(); }
     else if (k === 'open') { ivOpen(); if (Date.now() - IV.lastAt > 60e3) ivRefresh(); }
     else if (k === 'bat') { show('bat'); ivRenderBat(); }
+    else if (k === 'util') { show('bat'); ivRenderBat(); const d = $('inv-set'); d.open = true; d.scrollIntoView({block: 'start'}); }
     else if (k === 'logout') {
       ivAsk = {kind: 'logout'};
       $('ish-title').textContent = 'Отключить инвертор?';
@@ -488,6 +561,11 @@ $('iv-cancel').addEventListener('click', () => $('inv-login').close());
 $('inv-back').addEventListener('click', () => { show('list'); render(); ivRender(); });
 $('bat-back').addEventListener('click', ivOpen);
 document.addEventListener('change', e => {
+  if (e.target.id === 'inv-lim-in' || e.target.id === 'inv-lim-out') {
+    const v = Math.round(+e.target.value);
+    if (v >= 6 && v <= 125) { IV.cfg[e.target.id === 'inv-lim-in' ? 'limIn' : 'limOut'] = v; ivSave(); ivRender(); toast('Автомат ' + v + ' А сохранён'); }
+    return;
+  }
   if (e.target.id !== 'inv-cap') return;
   const v = Math.round(+e.target.value);
   if (v >= 50 && v <= 2000) { IV.cfg.cap = v; ivSave(); ivRender(); toast('Ёмкость ' + v + ' А·ч сохранена'); }
