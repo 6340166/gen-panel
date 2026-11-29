@@ -150,7 +150,7 @@ function ivUsed(v){
 const ivFracV = r => 1 - ivUsed(ivRest(r)) / SOC_TAB_AH;
 const ivCap = () => IV.cfg.cap > 0 ? IV.cfg.cap : SOC_TAB_AH;
 function ivSoc(){
-  const r = IV.last; if (!r || !Number.isFinite(r.vb)) return null;
+  const r = ivCur(); if (!r || !Number.isFinite(r.vb)) return null;
   let f = ivFracV(r);
   // Во время зарядки напряжение к концу упирается в 49,4 В и заряд по нему завышается.
   // Поэтому дополнительно считаем, сколько ампер-часов вошло с начала зарядки, и берём меньшую из двух оценок.
@@ -167,7 +167,7 @@ function ivSoc(){
 }
 // Средняя нагрузка дома за последний час и ток, который батарея отдавала бы при ней.
 function ivAvg(){
-  const r = IV.last; if (!r) return null;
+  const r = ivCur(); if (!r) return null;
   let rows = ivRows().filter(x => x.t > r.t - 60 * 60e3 && x.t <= r.t);
   if (rows.length < 3) rows = [r];
   const w = rows.reduce((s, x) => s + (x.w || 0), 0) / rows.length;
@@ -188,10 +188,11 @@ function ivHoursText(h){
 }
 const ivW = w => !Number.isFinite(w) ? '—' : w >= 1000 ? fmt(w / 1000, 1) + ' кВт' : fmt(w) + ' Вт';
 const ivAge = t => { const m = Math.round((Date.now() - t) / 60e3); return m < 1 ? 'только что' : m < 60 ? m + ' мин назад' : Math.round(m / 60) + ' ч назад'; };
+const ivAgeText = r => { if (!r.live) return 'данные ' + ivAge(r.t); const s = Math.max(0, Math.round((Date.now() - r.t) / 1000)); return s < 60 ? 'обновлено ' + s + ' с назад' : 'данные ' + ivAge(r.t); };
 const ivHm = t => new Date(t).toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'});
 
 function ivStatus(){
-  const r = IV.last;
+  const r = ivCur();
   if (!r) return {k: 'off', title: IV.err ? 'Нет связи' : 'Загружаю…', sub: IV.err || ''};
   if (!ivFresh(r)) return {k: 'off', title: 'Инвертор не на связи', sub: 'Последние данные ' + ivAge(r.t)};
   if (/fault/i.test(r.st)) return {k: 'alarm', title: 'Авария инвертора', sub: 'Посмотрите на экран инвертора'};
@@ -248,7 +249,7 @@ function ivBreakers(r){
   return `<h2 class="sect">Автоматы</h2><div class="box">
     ${row('На входе, из сети', w.a.in, w.L.inA, w.inLv, inNote)}${fullNote}
     ${row('На выходе, дом', w.a.out, w.L.outA, w.outLv)}
-    <div class="box-sub brk-note">Данные приходят раз в 5 минут — короткие всплески между ними не видны.</div></div>`;
+    <div class="box-sub brk-note">${r.live ? 'Данные обновляются каждые ~5 секунд, но короткий бросок при пуске мотора может проскочить между ними.' : 'Данные приходят раз в 5 минут — короткие всплески между ними не видны.'}</div></div>`;
 }
 
 /* ---------- обновление ---------- */
@@ -283,7 +284,7 @@ function ivRenderCard(){
       <span class="chev">${ICON.use('i-chev')}</span></button>`;
     return;
   }
-  const s = ivStatus(), r = IV.last, soc = ivSoc(), h = ivHours();
+  const s = ivStatus(), r = ivCur(), soc = ivSoc(), h = ivHours();
   let sub = s.sub;
   if (r && ivFresh(r) && s.k !== 'alarm') {
     sub = (soc ? 'Батарея ≈ ' + Math.round(soc.f * 100) + ' %' : '') +
@@ -338,7 +339,7 @@ function ivBatBlock(r, tappable){
 }
 
 function ivRenderMain(){
-  const p = $('pane-inv'), r = IV.last, s = ivStatus();
+  const p = $('pane-inv'), r = ivCur(), s = ivStatus();
   if (!r) { p.innerHTML = `<p class="hint">${esc(IV.err || 'Загружаю данные инвертора…')}</p>`; return; }
   const fresh = ivFresh(r), bat = ivOnBat(r), grid = ivGrid(r);
   const chgW = r.ic * r.vb / 0.92;
@@ -348,7 +349,7 @@ function ivRenderMain(){
         <div class="hero-sub">${esc(s.sub)}</div></div></div>
       ${ivPath(r)}
       ${ivWarnHtml(r)}
-      <div class="hero-age"><span class="${fresh ? '' : 'stale'}" id="inv-age">данные ${ivAge(r.t)}</span><span>обновляются раз в 5 мин</span></div>
+      <div class="hero-age"><span class="${fresh ? '' : 'stale'}" id="inv-age">${ivAgeText(r)}</span><span>${r.live ? 'обновляются каждые ~5 с' : 'обновляются раз в 5 мин'}</span></div>
       ${IV.err ? `<div class="hero-sub" style="margin-top:8px;color:var(--red)">${esc(IV.err)}</div>` : ''}
     </div>
 
@@ -373,12 +374,12 @@ function ivRenderMain(){
 
 /* ---------- экран батареи: оценка, графики за сутки, настройка ---------- */
 function ivRenderBat(){
-  const p = $('pane-bat'), r = IV.last;
+  const p = $('pane-bat'), r = ivCur();
   if (!r) { p.innerHTML = `<p class="hint">Загружаю…</p>`; return; }
   const utilNow = IV.util && IV.util.at > r.t ? IV.util.a : r.utilA;
   const keepOpen = $('inv-set') ? $('inv-set').open : false;
   p.innerHTML = `
-    ${ivBatBlock(r, false)}
+    <div id="bat-top">${ivBatBlock(r, false)}</div>
     <p class="hint">Оценка грубая: по напряжению с поправкой на ток, по таблице, снятой с ваших разрядов 27–28 ноября.
       Во время зарядки учитывается ещё и то, сколько вошло в батарею. Ниже 42,7 В разрядов не было — там оценка ещё грубее.</p>
     <label class="cap-row">Полезная ёмкость батареи <input id="inv-cap" type="number" inputmode="numeric" min="50" max="2000" value="${ivCap()}"> А·ч</label>
@@ -485,7 +486,7 @@ function ivBindChart(){
 /* ---------- настройка тока зарядки от сети ---------- */
 let ivAsk = null;
 function ivAskUtil(a){
-  const r = IV.last; const cur = IV.util && r && IV.util.at > r.t ? IV.util.a : r && r.utilA;
+  const r = ivCur(); const cur = IV.util && r && IV.util.at > r.t ? IV.util.a : r && r.utilA;
   if (a === cur) return;
   ivAsk = {kind: 'util', a};
   $('ish-title').textContent = 'Ток зарядки от сети: ' + a + ' А';
@@ -524,11 +525,105 @@ async function ivLogin(e){
     IV.cfg.dev = await ivFind();
     ivSave(); $('iv-pass').value = ''; $('inv-login').close();
     IV.last = null; IV.hist.clear(); IV.histDays.clear(); IV.histAt = 0;
-    ivOpen(); ivRefresh(true);
+    ivOpen(); ivRefresh(true); ivLiveWanted();
   } catch (err) { IV.cfg = {cap: IV.cfg.cap}; $('iv-err').textContent = err.message; }
   $('iv-go').disabled = false;
 }
 function ivOpen(){ show('inv'); ivRenderMain(); }
+
+/* ---------- быстрые данные раз в ~5 с (оплаченное в SmartESS ускорение) ----------
+   Так же делает сайт DessMonitor: просим у сервиса канал MQTT для инвертора, подписываемся
+   по WebSocket и просим сервис класть туда данные («cache»). Пока подписка открыта, каждые ~6 с
+   приходит срез: мощность, токи и напряжения, режим. Подпись запросов — HMAC-SHA256(путь, secret). */
+const LIVE = {ws: null, want: false, retryT: 0, pingT: 0, cacheT: 0, row: null, at: 0, err: ''};
+const ST_CN = {'市电模式': 'Line Mode', '逆变模式': 'Invert Mode', '电池模式': 'Battery Mode', '故障模式': 'Fault Mode', '待机模式': 'Standby Mode', '节能模式': 'Power Saving Mode', '上电模式': 'Power On'};
+async function ivMicro(path, body){
+  if (!IV.cfg.token || !(IV.cfg.exp > Date.now() + 3600e3)) { await ivAuth(); ivSave(); }
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(IV.cfg.secret), {name: 'HMAC', hash: 'SHA-256'}, false, ['sign']);
+  const sign = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(path)))].map(x => x.toString(16).padStart(2, '0')).join('');
+  const r = await fetch('https://api.valueclouds.com' + path, {method: 'POST', body: JSON.stringify(body),
+    headers: {'Content-Type': 'application/json', token: IV.cfg.token, sign, project: 'DESS', i18n: 'en'}});
+  const j = await r.json();
+  if (j.code !== 0) throw new Error(j.message || 'быстрые данные недоступны');
+  return j.data;
+}
+const ivLiveBody = () => ({pn: IV.cfg.dev.pn, sn: IV.cfg.dev.sn, devcode: IV.cfg.dev.devcode, devaddr: IV.cfg.dev.devaddr, serviceCode: 8});
+// Минимальный клиент MQTT 3.1.1 поверх WebSocket: вход, подписка, приём сообщений, пинг.
+const mqStr = s => { const b = new TextEncoder().encode(s); return [b.length >> 8, b.length & 255, ...b]; };
+const mqLen = n => { const o = []; do { let d = n % 128; n = Math.floor(n / 128); if (n) d |= 128; o.push(d); } while (n); return o; };
+const mqPkt = (h, body) => new Uint8Array([h, ...mqLen(body.length), ...body]);
+async function ivLiveStart(){
+  if (!ivOn() || LIVE.ws || !LIVE.want) return;
+  clearTimeout(LIVE.retryT);
+  let tp;
+  try { tp = await ivMicro('/relay-ess/api/mqtt/getTopic', ivLiveBody()); }
+  catch (e) { LIVE.err = e.message; LIVE.retryT = setTimeout(ivLiveStart, 60e3); return; }
+  if (!LIVE.want || LIVE.ws) return;
+  const ws = new WebSocket('wss://mqtts.valueclouds.com/mqtt', 'mqtt'); ws.binaryType = 'arraybuffer'; LIVE.ws = ws;
+  let buf = new Uint8Array(0);
+  const cache = () => ivMicro('/relay-ess/api/mqtt/cache', ivLiveBody()).catch(() => {});
+  ws.onopen = () => ws.send(mqPkt(0x10, [...mqStr('MQTT'), 4, 0xC2, 0, 60, ...mqStr('gp-' + Math.random().toString(36).slice(2)), ...mqStr('admin'), ...mqStr(tp.token)]));
+  ws.onclose = () => {
+    clearInterval(LIVE.pingT); clearInterval(LIVE.cacheT);
+    if (LIVE.ws === ws) LIVE.ws = null;
+    if (LIVE.want) LIVE.retryT = setTimeout(ivLiveStart, 15e3);
+  };
+  ws.onmessage = e => {
+    const a = new Uint8Array(e.data), nb = new Uint8Array(buf.length + a.length); nb.set(buf); nb.set(a, buf.length); buf = nb;
+    while (buf.length >= 2) {
+      let mul = 1, rl = 0, i = 1, d;
+      do { d = buf[i++]; rl += (d & 127) * mul; mul *= 128; } while (d & 128 && i < buf.length);
+      if (buf.length < i + rl) break;
+      const type = buf[0] >> 4, qos = (buf[0] >> 1) & 3, body = buf.slice(i, i + rl); buf = buf.slice(i + rl);
+      if (type === 2) { if (body[1] !== 0) { LIVE.err = 'канал быстрых данных не пустил'; ws.close(); return; } ws.send(mqPkt(0x82, [0, 1, ...mqStr(tp.topic), 0])); }
+      else if (type === 9) { cache(); LIVE.cacheT = setInterval(cache, 4 * 60e3); }
+      else if (type === 3) {
+        const tl = (body[0] << 8) | body[1]; let p = 2 + tl;
+        if (qos) { ws.send(new Uint8Array([0x40, 2, body[p], body[p + 1]])); p += 2; }
+        try { ivLiveMsg(JSON.parse(new TextDecoder().decode(body.slice(p)))); } catch {}
+      }
+    }
+  };
+  LIVE.pingT = setInterval(() => ws.readyState === 1 && ws.send(new Uint8Array([0xC0, 0])), 50e3);
+}
+function ivLiveStop(){
+  LIVE.want = false; clearTimeout(LIVE.retryT);
+  if (LIVE.ws) { const ws = LIVE.ws; LIVE.ws = null; try { ws.close(); } catch {} ivMicro('/relay-ess/api/mqtt/removeCache', ivLiveBody()).catch(() => {}); }
+}
+function ivLiveMsg(j){
+  if (j.code !== 0) return;
+  const d = typeof j.data === 'string' ? JSON.parse(j.data) : j.data; if (!d || !d.spFlowDat) return;
+  const v = {}; for (const g of Object.values(d.spFlowDat.pars || {})) for (const x of g) v[x.id] = x.val;
+  for (const x of d.queryDeviceParsVos || []) v[x.par] = x.val;
+  const n = k => ivNum(v[k]);
+  const base = IV.last || {};
+  const row = {...base,
+    t: (d.flowDat && d.flowDat.date) || Date.now(),
+    st: ST_CN[v.sy_status] || (n('gd_ac_input_voltage') > 150 ? 'Line Mode' : n('bt_battery_discharge_current') > 0 ? 'Invert Mode' : base.st || ''),
+    vin: n('gd_ac_input_voltage'), fin: n('gd_ac_input_frequency'),
+    vb: n('bt_battery_voltage'), ic: n('bt_battery_charging_current') || 0, id: n('bt_battery_discharge_current') || 0,
+    w: n('output_power'), va: n('bc_output_apparent_power'), vout: n('bc_output_voltage'),
+    utilA: Number.isFinite(n('bt_utility_charge')) ? n('bt_utility_charge') : base.utilA, live: true};
+  if (!Number.isFinite(row.vb) || !Number.isFinite(row.w)) return;
+  if (Number.isFinite(row.va) && row.w > 0) row.load = Math.round(row.va / (base.nomW || 10200) * 100);
+  LIVE.row = row; LIVE.at = Date.now(); LIVE.err = '';
+  ivRenderLive();
+}
+// Текущее состояние: быстрые данные, если они свежие, иначе 5-минутный срез.
+const ivLiveOk = () => LIVE.row && Date.now() - LIVE.at < 40e3;
+const ivCur = () => ivLiveOk() && (!IV.last || LIVE.row.t >= IV.last.t) ? LIVE.row : IV.last;
+// На экране батареи перерисовываем только верхний блок, чтобы не сбивать графики и ввод.
+function ivRenderLive(){
+  ivRenderCard();
+  if (isOn('scr-inv')) ivRenderMain();
+  const top = $('bat-top'); if (isOn('scr-bat') && top && ivCur()) top.innerHTML = ivBatBlock(ivCur(), false);
+}
+// Быстрые данные нужны, пока приложение на экране.
+function ivLiveWanted(){
+  const want = ivOn() && document.visibilityState === 'visible';
+  if (want && !LIVE.want) { LIVE.want = true; ivLiveStart(); }
+  else if (!want && LIVE.want) ivLiveStop();
+}
 
 /* ---------- события ---------- */
 document.addEventListener('click', e => {
@@ -552,7 +647,7 @@ document.addEventListener('click', e => {
 $('ish-ok').addEventListener('click', () => {
   const a = ivAsk; ivAsk = null; $('isheet').close(); if (!a) return;
   if (a.kind === 'util') ivSetUtil(a.a);
-  if (a.kind === 'logout') { const cap = IV.cfg.cap; IV.cfg = cap ? {cap} : {}; ivSave(); IV.last = null; IV.hist.clear(); IV.histDays.clear(); show('list'); render(); ivRender(); }
+  if (a.kind === 'logout') { const cap = IV.cfg.cap; ivLiveStop(); LIVE.row = null; IV.cfg = cap ? {cap} : {}; ivSave(); IV.last = null; IV.hist.clear(); IV.histDays.clear(); show('list'); render(); ivRender(); }
 });
 $('ish-cancel').addEventListener('click', () => { ivAsk = null; $('isheet').close(); });
 $('isheet').addEventListener('click', e => { if (e.target === $('isheet')) { ivAsk = null; $('isheet').close(); } });
@@ -570,9 +665,13 @@ document.addEventListener('change', e => {
   const v = Math.round(+e.target.value);
   if (v >= 50 && v <= 2000) { IV.cfg.cap = v; ivSave(); ivRender(); toast('Ёмкость ' + v + ' А·ч сохранена'); }
 });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - IV.lastAt > 60e3) ivRefresh(); });
+document.addEventListener('visibilitychange', () => {
+  ivLiveWanted();
+  if (document.visibilityState === 'visible' && Date.now() - IV.lastAt > 60e3) ivRefresh();
+});
 setInterval(() => ivRefresh(), 60e3);
-setInterval(() => { const a = $('inv-age'); if (a && IV.last) a.textContent = 'данные ' + ivAge(IV.last.t); }, 30e3);
+setInterval(() => { const a = $('inv-age'); if (a && ivCur()) a.textContent = ivAgeText(ivCur()); }, 5e3);
+setInterval(ivLiveWanted, 10e3);
 
 ivRender();
-if (ivOn()) ivRefresh(true);
+if (ivOn()) { ivRefresh(true); ivLiveWanted(); }
