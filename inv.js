@@ -102,7 +102,7 @@ async function ivLoadLast(){
   const arr = await ivReq('queryDeviceLastData', {...ivDev(), i18n: 'en'});
   const m = new Map(); for (const x of arr || []) if (!m.has(x.title)) m.set(x.title, x.val);
   const r = ivRow(k => m.get(k));
-  if (Number.isFinite(r.t)) { IV.last = r; IV.hist.set(r.t, r); }
+  if (Number.isFinite(r.t)) { IV.last = r; IV.hist.set(r.t, r); try { localStorage.setItem('ess_last', JSON.stringify(r)); } catch {} }
   IV.lastAt = Date.now();
 }
 function ivDayStr(ms){
@@ -131,7 +131,8 @@ async function ivLoadHist(){
 const ivRows = () => [...IV.hist.values()].sort((a, b) => a.t - b.t);
 
 /* ---------- состояние и оценки ---------- */
-const ivFresh = r => r && Date.now() - r.t < 15 * 60e3;
+// Сохранённый с прошлого раза срез в первые секунды после запуска считаем свежим, чтобы карточка не мигала.
+const ivFresh = r => r && (Date.now() - r.t < 15 * 60e3 || (r.cached && inGrace()));
 const ivGrid = r => r.vin > 150;
 const ivOnBat = r => /invert|battery/i.test(r.st) || (!ivGrid(r) && r.id > 0);
 
@@ -259,6 +260,7 @@ async function ivRefresh(force){
   IV.loading = true;
   try {
     await ivLoadLast();
+    ivRender(); // карточку обновляем сразу, история догрузится следом
     if (force || Date.now() - IV.histAt > 5 * 60e3) await ivLoadHist();
     IV.err = '';
   } catch (e) { IV.err = e.message; }
@@ -648,7 +650,7 @@ document.addEventListener('click', e => {
 $('ish-ok').addEventListener('click', () => {
   const a = ivAsk; ivAsk = null; $('isheet').close(); if (!a) return;
   if (a.kind === 'util') ivSetUtil(a.a);
-  if (a.kind === 'logout') { const cap = IV.cfg.cap; ivLiveStop(); LIVE.row = null; IV.cfg = cap ? {cap} : {}; ivSave(); IV.last = null; IV.hist.clear(); IV.histDays.clear(); show('list'); render(); ivRender(); }
+  if (a.kind === 'logout') { const cap = IV.cfg.cap; ivLiveStop(); LIVE.row = null; IV.cfg = cap ? {cap} : {}; ivSave(); localStorage.removeItem('ess_last'); IV.last = null; IV.hist.clear(); IV.histDays.clear(); show('list'); render(); ivRender(); }
 });
 $('ish-cancel').addEventListener('click', () => { ivAsk = null; $('isheet').close(); });
 $('isheet').addEventListener('click', e => { if (e.target === $('isheet')) { ivAsk = null; $('isheet').close(); } });
@@ -674,5 +676,7 @@ setInterval(() => ivRefresh(), 60e3);
 setInterval(() => { const a = $('inv-age'); if (a && ivCur()) a.textContent = ivAgeText(ivCur()); }, 5e3);
 setInterval(ivLiveWanted, 10e3);
 
+if (ivOn() && !IV.last) { try { const c = JSON.parse(localStorage.getItem('ess_last') || 'null'); if (c && Number.isFinite(c.t)) IV.last = {...c, cached: true}; } catch {} }
 ivRender();
+setTimeout(ivRender, SNAP_GRACE + 500);
 if (ivOn()) { ivRefresh(true); ivLiveWanted(); }

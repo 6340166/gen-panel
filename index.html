@@ -466,8 +466,34 @@ const S = {
   nodes:[], nodeIdx:0, skip:0, devs:new Map(), cur:null, tab:'ctl', lastCmd:0, pending:null, offlineNote:'',
   timers:new Map(), cancelled:new Set(), timerErr:'', timerRes:new Map(), waitTimer:false,
 };
+/* Последний экран: при запуске сразу рисуем сохранённые плитки, свежие данные обновляют их на месте.
+   Первые 20 с сохранённые данные не считаем устаревшими, чтобы плитки не мигали серым, пока идёт вход. */
+const BOOT_AT = Date.now(), SNAP_GRACE = 20000;
+const inGrace = () => Date.now() - BOOT_AT < SNAP_GRACE;
+function saveSnap(){
+  if (!S.logged || !S.user || !S.devs.size) return;
+  const b64 = dv => { const u = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength); let s = ''; for (const c of u) s += String.fromCharCode(c); return btoa(s); };
+  const devs = [...S.devs.values()].filter(d => d.rank < 2e9).map(d => ({did:d.did, sid:d.sid, mid:d.mid, rank:d.rank, clr:d.clr,
+    leds:d.leds, alarmAdr:d.alarmAdr, alarmCnt:d.alarmCnt, rx:d.rx, rts:d.rts, dv:d.dv ? b64(d.dv) : null}));
+  try { localStorage.setItem('dk_snap', JSON.stringify({u:S.user, devs})); } catch {}
+}
+function showSnap(user){ showSnap.user = user; S.user = user; S.devs.clear(); loadSnap(user); show('list'); setConn('wait'); render(); }
+showSnap.user = '';
+setTimeout(() => render(), SNAP_GRACE + 500); // конец льготного времени: несвежие плитки станут серыми
+setInterval(() => { if (document.visibilityState === 'visible') saveSnap(); }, 15000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveSnap(); });
+function loadSnap(user){
+  let s = null; try { s = JSON.parse(localStorage.getItem('dk_snap') || 'null'); } catch {}
+  if (!s || s.u !== user || !Array.isArray(s.devs)) return;
+  for (const x of s.devs) {
+    const d = {...x, cached:true, dv:null};
+    if (x.dv) { const bin = atob(x.dv), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); d.dv = new DataView(u.buffer); }
+    d.alarms = parseAlarms(d);
+    S.devs.set(d.did, d);
+  }
+}
 const $ = id => document.getElementById(id);
-const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const esc =s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const isOn = id => $(id).classList.contains('on');
 
 /* ===== экраны ===== */
@@ -481,7 +507,8 @@ function toast(msg){
 }
 function setConn(kind){
   const c = $('conn'); c.className = 'conn ' + (kind === 'online' ? 'online' : kind === 'wait' ? 'wait' : '');
-  $('conn-t').textContent = kind === 'online' ? 'на связи' : kind === 'wait' ? 'подключение…' : 'нет связи';
+  const fromSnap = [...S.devs.values()].some(d => d.cached);
+  $('conn-t').textContent = kind === 'online' ? 'на связи' : kind === 'wait' ? (fromSnap ? 'обновляю…' : 'подключение…') : 'нет связи';
   const stuck = kind === 'off' && !S.want;
   for (const id of ['reconnect-list','reconnect-dev']) $(id).classList.toggle('on', stuck);
   for (const id of ['netnote-list','netnote-dev']) { $(id).textContent = stuck ? S.offlineNote : ''; $(id).classList.toggle('on', stuck && !!S.offlineNote); }
@@ -606,7 +633,7 @@ function onBin(buf){
   d.clr = b.getUint8(36);
   d.leds = []; for (let i = 0; i < 8; i++) d.leds.push(b.getUint8(72 + i));
   d.alarmAdr = b.getInt16(82, true); d.alarmCnt = b.getInt16(84, true);
-  d.rx = Date.now(); d.rts = 0;
+  d.rx = Date.now(); d.rts = 0; d.cached = false;
   if (type === T_DEV2 && body.byteLength >= 128) { const m = b.getUint32(120, true); if (m > 0) d.rts = m * 10; }
   d.dv = body.byteLength > f ? new DataView(body.slice(f)) : null;
   if (d.dv && d.dv.byteLength >= 8) d.mid = ascii(d.dv, 0, 8) || d.mid;
@@ -679,7 +706,7 @@ function ageText(s){
   return 'обновлено ' + Math.round(s / 86400) + ' дн назад';
 }
 const hasData = d => !!(d.dv && d.dv.byteLength >= 600);
-const isStale = d => d.clr === 0 || ageSec(d) > 300;
+const isStale = d => !(d.cached && inGrace()) && (d.clr === 0 || ageSec(d) > 300);
 const avg3 = (d, a, b, c) => { const v = [val(d,a), val(d,b), val(d,c)].filter(Number.isFinite); return v.length ? v.reduce((x,y)=>x+y,0) / v.length : NaN; };
 
 /* Состояние простыми словами */
@@ -841,7 +868,8 @@ function renderPar(d){
       ${one('До ТО', 'dSrv', 0, 'дн')}
       ${one('Выработка генератора', 'kwhG', 0, 'кВт·ч')}
       ${one('Потребление от сети', 'kwhM', 0, 'кВт·ч')}
-    </tbody></table></div>`;
+    </tbody></table></div>
+`;
 }
 
 /* ===== команды ===== */
@@ -876,13 +904,14 @@ function loginFail(msg){
   show('login'); $('login-err').textContent = msg; $('btn-login').disabled = false;
 }
 function startLogin(user, pass, keep){
-  S.user = user; S.pass = pass; S.keep = keep; S.logged = false; S.failCount = 0; S.quickDrops = 0; S.devs.clear();
+  S.user = user; S.pass = pass; S.keep = keep; S.logged = false; S.failCount = 0; S.quickDrops = 0;
+  if (S.user !== showSnap.user) { S.devs.clear(); loadSnap(user); }
   $('login-err').textContent = ''; $('btn-login').disabled = true;
   show('list'); render();
   if (timerDue()) waitForTimer(); else connect();
 }
 function logout(){
-  disconnect(); S.logged = false; S.devs.clear(); localStorage.removeItem('dk_cred');
+  disconnect(); S.logged = false; S.devs.clear(); localStorage.removeItem('dk_cred'); localStorage.removeItem('dk_snap'); showSnap.user = '';
   $('in-pass').value = ''; $('btn-login').disabled = false; show('login');
 }
 
@@ -1089,6 +1118,7 @@ setInterval(() => { if (S.timers.size && isOn('scr-dev')) renderDev(); }, 30000)
   let cred = null; try { cred = JSON.parse(localStorage.getItem('dk_cred') || 'null'); } catch {}
   if (!(cred && cred.u && cred.p)) { show('login'); refreshTimers(); return; }
   $('in-user').value = cred.u;
+  showSnap(cred.u); // последний экран — сразу, ещё до входа на сервер
   // сначала узнаём, не срабатывает ли сейчас таймер, чтобы не выбить его своим входом
   if (ghToken()) await Promise.race([refreshTimers(), new Promise(r => setTimeout(r, 4000))]);
   startLogin(cred.u, cred.p, true);
