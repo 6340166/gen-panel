@@ -130,6 +130,9 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .pn.on-grid .pn-c{color:var(--blue);box-shadow:inset 0 0 0 2px var(--blue)}
 .pn.on-gen .pn-c{color:var(--green);box-shadow:inset 0 0 0 2px var(--green)}
 .pn.on-load .pn-c{color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink)}
+.pn.rej .pn-c{color:var(--red);box-shadow:inset 0 0 0 2px var(--red)} .pn.rej .pn-v{color:var(--red)}
+.pn-x{font-size:12px;font-weight:650;color:var(--red);line-height:1.1}
+.box-note{font-size:14px;line-height:1.4;color:var(--red);margin:10px 0 0}
 .pw{height:6px;border-radius:3px;margin-top:24px;background:#d3d8d0}
 .pw.feed{background-size:24px 6px;animation:flow .9s linear infinite}
 .pw.feed.grid{background-image:repeating-linear-gradient(90deg,var(--blue) 0 14px,transparent 14px 24px);background-color:#bcd0e8}
@@ -689,9 +692,15 @@ function power(d){
   const genOk = Number.isFinite(gV) ? gV > 150 : bit2(L, 14) > 0;
   const genLoaded = genOk && ((Number.isFinite(gP) && gP > 0.3) || (Number.isFinite(gI) && gI > 1));
   const genCB = genLoaded || (genOk && bit2(L, 0) > 0);
-  // В режимах «Авто» и «Стоп» контроллер держит контактор сети замкнутым, пока сеть в норме и нагрузка не на генераторе.
-  const mainsCB = mainsOk && !genCB;
-  return {mainsOk, genOk, genCB, mainsCB};
+  // Контактор сети — бит 2 «лампочек» (по нему рисует схему сайт Rainbow Scada).
+  // Контроллер размыкает его, когда сеть вне заданных пределов, даже если напряжение есть.
+  // Ток по сети — прямое доказательство, что контактор замкнут.
+  const hasLeds = Array.isArray(L) && L.length >= 4;
+  const mI = avg3(d, 'mI1', 'mI2', 'mI3');
+  const mainsCB = mainsOk && ((Number.isFinite(mI) && mI > 1) || (hasLeds ? bit2(L, 2) > 0 : !genCB));
+  // Напряжение есть, но контроллер сеть не принял: контактор сети разомкнут, генератор нагрузку не держит.
+  const mainsRejected = mainsOk && hasLeds && !mainsCB && !genCB;
+  return {mainsOk, genOk, genCB, mainsCB, mainsRejected};
 }
 const ledCls = v => v === 2 ? 'g' : v ? 'y' : '';
 function ageSec(d){
@@ -707,6 +716,11 @@ function ageText(s){
 }
 const hasData = d => !!(d.dv && d.dv.byteLength >= 600);
 const isStale = d => !(d.cached && inGrace()) && (d.clr === 0 || ageSec(d) > 300);
+// Самая «плохая» фаза сети: при выходе за пределы показываем её, а не среднее.
+const maxPhase = (d, p) => {
+  const v = [val(d, p+'L1'), val(d, p+'L2'), val(d, p+'L3')].filter(x => Number.isFinite(x) && x > 50);
+  return v.length ? v.reduce((a, b) => Math.abs(b - 230) > Math.abs(a - 230) ? b : a) : NaN;
+};
 const avg3 = (d, a, b, c) => { const v = [val(d,a), val(d,b), val(d,c)].filter(Number.isFinite); return v.length ? v.reduce((x,y)=>x+y,0) / v.length : NaN; };
 
 /* Состояние простыми словами */
@@ -722,6 +736,9 @@ function status(d){
   else if (st >= 21 && st <= 25) s = {k:'stop', title: st <= 22 ? 'Охлаждается' : 'Останавливается', sub: st <= 22 ? 'Двигатель скоро остановится' : '', gen:true};
   else if ((rpm > 300) || (st >= 6 && st <= 20)) s = {k:'run', title: l.genCB ? 'Работает, ' + fmt(p, 1) + ' кВт' : 'Работает без нагрузки',
       sub: l.genCB ? 'Питание идёт от генератора' : (l.mainsCB ? 'Питание идёт от сети' : 'Нагрузка не подключена'), gen:true};
+  else if (l.mainsRejected) s = {k:'dark', title:'Сеть отключена', icon:'i-warn',
+      sub: 'Сеть ' + fmt(maxPhase(d, 'm')) + ' В вне допустимых пределов, контроллер разомкнул контактор сети. ' +
+        (mode === 4 ? 'Генератор должен запуститься сам.' : 'Генератор сам не запустится.')};
   else if (l.mainsOk) s = {k:'grid', title:'Питание от сети', icon:'i-plug',
       sub: mode === 4 ? 'Генератор в резерве и запустится сам, если пропадёт свет' : mode === 1 ? 'Генератор выключен и сам не запустится' : 'Генератор остановлен'};
   else s = {k:'dark', title:'Нет света', icon:'i-warn',
@@ -776,8 +793,9 @@ function powerPath(d){
   const l = lamps(d), mainsV = avg3(d,'mL1','mL2','mL3'), p = val(d,'gP');
   const gridFeed = l.mainsOk && l.mainsCB, genFeed = l.genOk && l.genCB;
   return `<div class="path" aria-hidden="true">
-    <div class="pn ${l.mainsOk ? 'on-grid' : ''}"><span class="pn-c">${ICON.use('i-tower')}</span><span class="pn-l">Сеть</span>
-      <span class="pn-v num">${l.mainsOk ? fmt(mainsV) + ' В' : 'нет'}</span></div>
+    <div class="pn ${l.mainsRejected ? 'rej' : l.mainsOk ? 'on-grid' : ''}"><span class="pn-c">${ICON.use('i-tower')}</span><span class="pn-l">Сеть</span>
+      <span class="pn-v num">${l.mainsRejected ? fmt(maxPhase(d, 'm')) + ' В' : l.mainsOk ? fmt(mainsV) + ' В' : 'нет'}</span>
+      ${l.mainsRejected ? '<span class="pn-x">не принята</span>' : ''}</div>
     <div class="pw ${gridFeed ? 'feed grid' : ''}"></div>
     <div class="pn ${gridFeed || genFeed ? 'on-load' : ''}"><span class="pn-c">${ICON.use('i-house')}</span><span class="pn-l">Объект</span>
       <span class="pn-v">${gridFeed ? 'от сети' : genFeed ? 'от генератора' : 'без питания'}</span></div>
@@ -827,8 +845,9 @@ function renderCtl(d){
     <div class="box"><div class="box-h"><div class="box-big num">${fmt(val(d,'gP'),1)}<small>кВт</small></div>
       <div class="box-sub num">${fmt(val(d,'gF'),1)} Гц</div></div>${phases('g')}</div>
     <h2 class="sect">Сеть</h2>
-    <div class="box"><div class="box-h"><div class="box-big">${l.mainsOk ? 'Есть' : 'Нет'}</div>
-      <div class="box-sub num">${l.mainsOk ? fmt(val(d,'mF'),1) + ' Гц' : ''}</div></div>${phases('m')}</div>
+    <div class="box"><div class="box-h"><div class="box-big">${l.mainsRejected ? 'Не принята' : l.mainsOk ? 'Есть' : 'Нет'}</div>
+      <div class="box-sub num">${l.mainsOk ? fmt(val(d,'mF'),1) + ' Гц' : ''}</div></div>${phases('m')}
+      ${l.mainsRejected ? '<p class="box-note">Напряжение есть, но выходит за пределы, заданные в контроллере. Контактор сети разомкнут.</p>' : ''}</div>
     <h2 class="sect">Двигатель</h2>
     <div class="engine">
       <div class="cell"><span>Обороты</span><b class="num">${fmt(val(d,'rpm'))}</b></div>
@@ -852,6 +871,7 @@ function renderPar(d){
     ${one('Активная мощность', p+'P', 1, 'кВт')}
     ${one('Полная мощность', p+'S', 1, 'кВА')}
     ${one('cos φ', p+'PF', 2, '')}
+    <tr><th>Контактор</th><td colspan="3">${(p === 'm' ? l.mainsCB : l.genCB) ? 'замкнут' : 'разомкнут'}</td><td class="u"></td></tr>
     </tbody></table></div>`;
   $('pane-par').innerHTML = `
     ${side('m', 'Сеть', l.mainsOk, 'grid')}
