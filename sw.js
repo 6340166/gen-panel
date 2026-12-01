@@ -1,5 +1,5 @@
 // Кэш оболочки приложения: страница открывается даже без сети (данные всё равно нужны онлайн).
-const CACHE = 'gen-v22';
+const CACHE = 'gen-v23';
 const FILES = ['./', './index.html', './inv.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-180.png'];
 
 self.addEventListener('install', e => {

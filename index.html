@@ -503,6 +503,24 @@ const isOn = id => $(id).classList.contains('on');
 function show(name){
   for (const s of document.querySelectorAll('.screen')) s.classList.toggle('on', s.id === 'scr-' + name);
   window.scrollTo(0,0);
+  navSave(name);
+}
+/* Открытый экран помним в адресе (#dev=18386&tab=par, #inv, #bat), чтобы он пережил обновление страницы. */
+const NAV0 = location.hash;
+function navSave(name = (document.querySelector('.screen.on') || {id:''}).id.slice(4)){
+  const h = name === 'dev' && S.cur != null ? `#dev=${S.cur}&tab=${S.tab}` : name === 'inv' || name === 'bat' ? '#' + name : '';
+  if (h !== location.hash) history.replaceState(null, '', location.pathname + location.search + h);
+}
+function setTab(tab){
+  S.tab = tab === 'par' ? 'par' : 'ctl';
+  for (const t of document.querySelectorAll('.tabs button')) t.classList.toggle('on', t.dataset.tab === S.tab);
+  $('pane-ctl').classList.toggle('on', S.tab === 'ctl'); $('pane-par').classList.toggle('on', S.tab === 'par');
+}
+function navRestore(){
+  const p = new URLSearchParams(NAV0.slice(1));
+  if (p.has('dev')) { S.cur = +p.get('dev'); setTab(p.get('tab')); show('dev'); render(); }
+  else if (NAV0 === '#inv' && typeof ivOpen === 'function') ivOpen();
+  else if (NAV0 === '#bat' && typeof ivRenderBat === 'function') { show('bat'); ivRenderBat(); }
 }
 function toast(msg){
   const t = $('toast'); t.textContent = msg; t.classList.add('on');
@@ -588,7 +606,7 @@ function onJson(m){
       if (m.Access >= 1) {
         S.logged = true; S.failCount = 0; setConn('online');
         if (S.keep) localStorage.setItem('dk_cred', JSON.stringify({u:S.user, p:S.pass}));
-        if (!isOn('scr-dev')) show('list');
+        if (isOn('scr-login')) show('list');
         render();
       } else loginFail('Неверное имя пользователя или пароль.');
       break;
@@ -927,7 +945,8 @@ function startLogin(user, pass, keep){
   S.user = user; S.pass = pass; S.keep = keep; S.logged = false; S.failCount = 0; S.quickDrops = 0;
   if (S.user !== showSnap.user) { S.devs.clear(); loadSnap(user); }
   $('login-err').textContent = ''; $('btn-login').disabled = true;
-  show('list'); render();
+  if (isOn('scr-login')) show('list');
+  render();
   if (timerDue()) waitForTimer(); else connect();
 }
 function logout(){
@@ -1063,18 +1082,13 @@ $('reconnect-list').addEventListener('click', reconnectNow);
 $('reconnect-dev').addEventListener('click', reconnectNow);
 $('cards').addEventListener('click', e => {
   const b = e.target.closest('.card'); if (!b) return;
-  S.cur = +b.dataset.did; S.tab = 'ctl';
-  for (const t of document.querySelectorAll('.tabs button')) t.classList.toggle('on', t.dataset.tab === 'ctl');
-  $('pane-ctl').classList.add('on'); $('pane-par').classList.remove('on');
+  S.cur = +b.dataset.did; setTab('ctl');
   show('dev'); render();
 });
 $('btn-back').addEventListener('click', () => { show('list'); render(); });
 document.querySelector('.tabs').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  S.tab = b.dataset.tab;
-  for (const t of document.querySelectorAll('.tabs button')) t.classList.toggle('on', t === b);
-  $('pane-ctl').classList.toggle('on', S.tab === 'ctl'); $('pane-par').classList.toggle('on', S.tab === 'par');
-  render();
+  setTab(b.dataset.tab); navSave(); render();
 });
 $('pane-ctl').addEventListener('click', e => {
   const b = e.target.closest('[data-job]'); if (b && !b.disabled) return askCmd(b.dataset.job);
@@ -1139,6 +1153,8 @@ setInterval(() => { if (S.timers.size && isOn('scr-dev')) renderDev(); }, 30000)
   if (!(cred && cred.u && cred.p)) { show('login'); refreshTimers(); return; }
   $('in-user').value = cred.u;
   showSnap(cred.u); // последний экран — сразу, ещё до входа на сервер
+  // Экран, открытый до обновления страницы. inv.js подключается после этого скрипта — ждём, пока он загрузится.
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', navRestore, {once: true}); else navRestore();
   // сначала узнаём, не срабатывает ли сейчас таймер, чтобы не выбить его своим входом
   if (ghToken()) await Promise.race([refreshTimers(), new Promise(r => setTimeout(r, 4000))]);
   startLogin(cred.u, cred.p, true);
