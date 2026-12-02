@@ -368,6 +368,8 @@ function ivRenderMain(){
     <h2 class="sect">Батарея</h2>
     ${ivBatBlock(r, true)}
 
+    ${typeof wdBlock === 'function' ? wdBlock() : ''}
+
     <h2 class="sect">Сеть</h2>
     <div class="box"><div class="box-h"><div class="box-big">${grid ? 'Свет есть' : 'Нет света'}</div>
       <div class="box-sub num">${grid ? fmt(r.vin) + ' В, ' + fmt(r.fin, 1) + ' Гц' : ''}</div></div></div>
@@ -532,7 +534,7 @@ async function ivLogin(e){
   } catch (err) { IV.cfg = {cap: IV.cfg.cap}; $('iv-err').textContent = err.message; }
   $('iv-go').disabled = false;
 }
-function ivOpen(){ show('inv'); ivRenderMain(); }
+function ivOpen(){ show('inv'); ivRenderMain(); if (typeof wdRefresh === 'function' && Date.now() - WD.at > 30e3) wdRefresh(); }
 
 /* ---------- быстрые данные раз в ~5 с (оплаченное в SmartESS ускорение) ----------
    Так же делает сайт DessMonitor: просим у сервиса канал MQTT для инвертора, подписываемся

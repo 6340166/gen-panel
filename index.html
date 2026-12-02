@@ -284,6 +284,25 @@ dialog p{margin:0 0 20px;color:var(--mute);line-height:1.45}
 .lg-in{color:var(--blue)} .lg-out{color:#a06e00}
 .inv-out{display:block;margin:26px auto 0}
 
+/* ---------- сторож генератора ---------- */
+.wd-title{font-size:22px}
+.wd-line{line-height:1.4;margin-top:6px}
+.wd-line b{color:var(--ink);font-weight:650}
+.wd-bad{color:var(--red);font-weight:600}
+.wd-last{color:var(--ink)}
+.bat-box.wd-act{background:var(--green-bg);box-shadow:inset 0 0 0 2px var(--green)}
+#wd-sheet{max-height:94vh;overflow-y:auto}
+.wd-h{font-size:15px;font-weight:650;color:var(--mute);margin:4px 2px 8px}
+.t-opts.wd-2{grid-template-columns:1fr 1fr}
+.t-opts.wd-1{grid-template-columns:1fr}
+.t-opts.wd-1 button{text-align:left;padding:12px 14px}
+.t-opts button small{display:block;font-size:13px;font-weight:500;line-height:1.35;margin-top:3px;opacity:.8}
+.wd-warn{background:var(--amber-bg);color:#5a3d00;border-radius:12px;padding:10px 12px;font-size:15px;margin:-6px 0 14px}
+.wd-log{list-style:none;margin:0 0 8px;padding:0;font-size:14px;line-height:1.4;max-height:40vh;overflow-y:auto}
+.wd-log li{padding:7px 2px;border-top:1px solid var(--rule)}
+.wd-log time{display:block;font-size:12px;color:var(--mute)}
+#wd-forget{display:block;margin:4px auto 0}
+
 #toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--ink);color:var(--face);padding:12px 18px;border-radius:12px;font-size:15px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:90vw;text-align:center;z-index:20}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
@@ -373,6 +392,42 @@ dialog p{margin:0 0 20px;color:var(--mute);line-height:1.45}
     <div class="err" id="iv-err" role="alert"></div>
   </form>
   <button class="ghost" id="iv-cancel" style="width:100%">Отмена</button>
+</dialog>
+
+<dialog id="wd-sheet">
+  <h3>Сторож генератора</h3>
+  <div id="wd-key" hidden>
+    <p>Сторож работает в облаке круглосуточно, даже когда телефон выключен: когда батарея инвертора садится, а дом на батарее, он переводит «Зелёную Белый» в «Авто». Введите код сторожа, его задали при настройке.</p>
+    <label class="field"><span>Код сторожа</span><input id="wd-code" type="password" autocomplete="off" inputmode="numeric"></label>
+    <button class="primary" id="wd-save-code">Проверить код</button>
+    <div class="err" id="wd-err" role="alert"></div>
+  </div>
+  <div id="wd-form" hidden>
+    <div id="wd-opts">
+      <p>Когда батарея садится, а дом на батарее, сторож переводит «Зелёную Белый» из «Стопа» в «Авто», и генератор запускается сам. Ручной режим и принудительный запуск он не трогает. Если переключить генератор руками, сторож отступает.</p>
+      <div class="wd-h">Сторож</div>
+      <div class="t-opts wd-2" id="wd-en"><button data-v="1">Включён</button><button data-v="0">Выключен</button></div>
+      <div class="wd-h">«Авто», когда заряд не выше</div>
+      <div class="t-opts" id="wd-auto"><button data-v="20">20 %</button><button data-v="25">25 %</button><button data-v="30">30 %</button><button data-v="35">35 %</button><button data-v="40">40 %</button><button data-v="50">50 %</button></div>
+      <div class="wd-h">Возвращать «Стоп»</div>
+      <div class="t-opts wd-1" id="wd-rule">
+        <button data-v="mains">Когда вернётся сеть<small>Генератор в «Авто» сам отдаст нагрузку сети и остановится, после этого сторож ставит «Стоп»</small></button>
+        <button data-v="soc">Когда батарея зарядится<small>Даже если сети ещё нет. Сядет снова — сторож снова включит «Авто»</small></button>
+        <button data-v="first">Что наступит раньше</button>
+      </div>
+      <div id="wd-full-wrap"><div class="wd-h">Заряд для «Стопа»</div>
+        <div class="t-opts" id="wd-full"><button data-v="70">70 %</button><button data-v="80">80 %</button><button data-v="90">90 %</button><button data-v="95">95 %</button><button data-v="100">100 %</button></div></div>
+      <div class="wd-h">Кнопки генератора</div>
+      <div class="t-opts wd-1" id="wd-live"><button data-v="0">Вхолостую<small>Только писать в журнал, что сделал бы</small></button><button data-v="1">Нажимать «Авто» и «Стоп»</button></div>
+      <p class="wd-warn" id="wd-live-note" hidden>Сторож будет сам переключать генератор «Зелёная Белый».</p>
+      <button class="primary" id="wd-ok" disabled>Изменений нет</button>
+      <div class="err" id="wd-err2" role="alert"></div>
+    </div>
+    <div class="wd-h">Журнал сторожа</div>
+    <ul class="wd-log" id="wd-log"></ul>
+    <button class="link" id="wd-forget">Забыть код на этом телефоне</button>
+  </div>
+  <button class="ghost" id="wd-cancel" style="width:100%">Закрыть</button>
 </dialog>
 
 <dialog id="isheet">
@@ -1161,5 +1216,6 @@ setInterval(() => { if (S.timers.size && isOn('scr-dev')) renderDev(); }, 30000)
 })();
 </script>
 <script src="inv.js"></script>
+<script src="watch.js"></script>
 </body>
 </html>
