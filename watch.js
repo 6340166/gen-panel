@@ -9,6 +9,7 @@ const WD = {
   code: localStorage.getItem('wd_code') || '',
   data: null, at: 0, err: '', loading: false,
   form: null,  // черновик настроек в открытом окне
+  custom: {auto: false, full: false},  // открыто поле «Другое…»
 };
 const WD_GEN = 'Зелёная Белый';
 const WD_RULE = {mains: 'когда вернётся сеть', soc: 'когда батарея зарядится', first: 'когда вернётся сеть или зарядится батарея'};
@@ -31,8 +32,8 @@ async function wdRefresh(){
   catch (e) { WD.err = e.message; if (e.code401) { WD.code = ''; localStorage.removeItem('wd_code'); } }
   WD.loading = false;
   if (isOn('scr-inv')) ivRenderMain();
-  if ($('wd-sheet').open && !WD.form) wdFill();
-  if ($('wd-sheet').open) wdLog();
+  if (isOn('scr-wd') && !WD.form) wdFill();
+  if (isOn('scr-wd')) wdLog();
 }
 
 const wdTime = t => {
@@ -77,27 +78,41 @@ function wdBlock(){
 
 /* ---------- окно настроек ---------- */
 function wdOpen(){
-  $('wd-err').textContent = ''; $('wd-err2').textContent = '';
-  WD.form = null;
+  $('wd-err').textContent = ''; $('wd-err2').textContent = ''; $('wd-foot').hidden = true;
+  WD.form = null; WD.custom = {auto: false, full: false};
   $('wd-key').hidden = !!WD.code; $('wd-form').hidden = !WD.code;
   if (WD.code) { wdFill(); wdLog(); wdRefresh(); }
   else $('wd-code').value = '';
-  $('wd-sheet').showModal();
+  show('wd');
 }
 function wdFill(){
   const c = WD.form || (WD.data && WD.data.cfg);
-  if (!c) { $('wd-opts').hidden = true; return; }
+  if (!c) { $('wd-opts').hidden = true; $('wd-foot').hidden = true; return; }
   $('wd-opts').hidden = false;
   const pick = (id, v) => { for (const b of $(id).children) b.classList.toggle('on', b.dataset.v === String(v)); };
-  pick('wd-en', c.enabled ? 1 : 0); pick('wd-auto', c.autoAt); pick('wd-rule', c.stopRule); pick('wd-full', c.stopAt); pick('wd-live', c.live ? 1 : 0);
+  pick('wd-en', c.enabled ? 1 : 0); pick('wd-rule', c.stopRule); pick('wd-live', c.live ? 1 : 0);
+  // Порог и «заряжать до»: кнопки или своё значение («Другое…»)
+  for (const [k, key] of [['auto', 'autoAt'], ['full', 'stopAt']]) {
+    const box = $('wd-' + k), v = c[key], custom = WD.custom[k] || ![...box.children].some(b => b.dataset.v === String(v));
+    for (const b of box.children) b.classList.toggle('on', custom ? b.dataset.v === 'custom' : b.dataset.v === String(v));
+    $('wd-' + k + '-c').hidden = !custom;
+    const inp = $('wd-' + k + '-in'); if (document.activeElement !== inp) inp.value = v;
+  }
   $('wd-full-wrap').hidden = c.stopRule === 'mains';
   $('wd-live-note').hidden = !c.live;
+  const bad = c.stopRule !== 'mains' && c.stopAt < c.autoAt + 10;
+  $('wd-full-note').textContent = c.stopRule === 'mains' ? '' : bad ? `Заряжать нужно хотя бы на 10 % выше порога запуска, то есть до ${Math.min(100, c.autoAt + 10)} % и выше.`
+    : `Генератор запустится при ${c.autoAt} % и остановится, когда батарея зарядится до ${c.stopAt} %${c.stopRule === 'first' ? ', или раньше, если вернётся сеть' : ''}.`;
+  $('wd-full-note').classList.toggle('wd-bad', bad);
   const changed = WD.data && JSON.stringify(wdPick(c)) !== JSON.stringify(wdPick(WD.data.cfg));
-  $('wd-ok').disabled = !changed; $('wd-ok').textContent = changed ? 'Сохранить' : 'Изменений нет';
+  $('wd-foot').hidden = !changed && !$('wd-err2').textContent; $('wd-ok').hidden = !changed; $('wd-ok').disabled = bad;
 }
 const wdPick = c => ({enabled: c.enabled, live: c.live, autoAt: c.autoAt, stopRule: c.stopRule, stopAt: c.stopAt});
 function wdLog(){
-  const l = (WD.data && WD.data.log) || [];
+  const l = (WD.data && WD.data.log) || [], s = WD.data && WD.data.st, i = (s && s.inv) || {};
+  $('wd-now').textContent = s && s.lastTick
+    ? `Проверяет батарею каждую минуту, последний раз в ${wdTime(s.lastTick)}${i.soc != null ? `: заряд ${i.soc} %, ${i.bat ? 'дом на батарее' : i.grid ? 'дом от сети' : ''}` : ''}. В журнал пишет только события: что сделал, ошибки, смену настроек.`
+    : '';
   $('wd-log').innerHTML = l.length ? l.slice(0, 30).map(x => `<li><time>${wdTime(x.t)}</time>${esc(x.m)}</li>`).join('') : '<li>Пока пусто.</li>';
 }
 async function wdSaveCode(){
@@ -113,12 +128,13 @@ async function wdSaveCode(){
 }
 async function wdSave(){
   if (!WD.form) return;
-  $('wd-ok').disabled = true; $('wd-err2').textContent = '';
+  $('wd-ok').disabled = true; $('wd-ok').textContent = 'Сохраняю…'; $('wd-err2').textContent = '';
   try {
     WD.data = await wdApi('/api/config', Object.assign(wdPick(WD.form), {cap: ivCap()}));
-    WD.at = Date.now(); WD.form = null; wdFill(); wdLog(); toast('Настройки сторожа сохранены');
+    WD.at = Date.now(); WD.form = null; WD.custom = {auto: false, full: false}; wdFill(); wdLog(); toast('Настройки сторожа сохранены');
     if (isOn('scr-inv')) ivRenderMain();
-  } catch (e) { $('wd-err2').textContent = e.message; $('wd-ok').disabled = false; }
+  } catch (e) { $('wd-err2').textContent = e.message; $('wd-foot').hidden = false; $('wd-ok').disabled = false; }
+  $('wd-ok').textContent = 'Сохранить';
 }
 
 document.addEventListener('click', e => {
@@ -127,22 +143,41 @@ document.addEventListener('click', e => {
   const base = WD.form || (WD.data && WD.data.cfg); if (!base) return;
   const f = WD.form = Object.assign({}, base), v = b.dataset.v, grp = b.parentElement.id;
   if (grp === 'wd-en') f.enabled = v === '1';
-  if (grp === 'wd-auto') f.autoAt = +v;
   if (grp === 'wd-rule') f.stopRule = v;
-  if (grp === 'wd-full') f.stopAt = +v;
   if (grp === 'wd-live') f.live = v === '1';
-  // «Стоп» по заряду должен быть заметно выше порога «Авто»
-  if (f.stopAt < f.autoAt + 10) f.stopAt = [70, 80, 90, 95, 100].find(x => x >= f.autoAt + 10) || 100;
+  if (grp === 'wd-auto' || grp === 'wd-full') {
+    const k = grp.slice(3);
+    if (v === 'custom') { WD.custom[k] = true; wdFill(); const i = $(grp + '-in'); i.focus(); i.select(); return; }
+    WD.custom[k] = false;
+    if (k === 'auto') f.autoAt = +v; else f.stopAt = +v;
+  }
+  wdFill();
+});
+// своё значение в процентах: порог запуска 5–90, «заряжать до» 20–100
+document.addEventListener('input', e => {
+  const k = e.target.id === 'wd-auto-in' ? 'auto' : e.target.id === 'wd-full-in' ? 'full' : null; if (!k) return;
+  const base = WD.form || (WD.data && WD.data.cfg); if (!base) return;
+  const x = Math.round(+e.target.value), [lo, hi] = k === 'auto' ? [5, 90] : [20, 100];
+  if (!(x >= lo && x <= hi)) { $('wd-foot').hidden = false; $('wd-ok').hidden = false; $('wd-ok').disabled = true; return; }
+  WD.form = Object.assign({}, base, k === 'auto' ? {autoAt: x} : {stopAt: x});
   wdFill();
 });
 $('wd-save-code').addEventListener('click', wdSaveCode);
 $('wd-code').addEventListener('keydown', e => { if (e.key === 'Enter') wdSaveCode(); });
 $('wd-ok').addEventListener('click', wdSave);
-$('wd-cancel').addEventListener('click', () => { WD.form = null; $('wd-sheet').close(); });
+$('wd-back').addEventListener('click', () => { WD.form = null; $('wd-err2').textContent = ''; ivOpen(); });
+// «Забыть код» — только со второго нажатия, чтобы не задеть случайно
 $('wd-forget').addEventListener('click', () => {
+  const b = $('wd-forget');
+  if (!b.classList.contains('armed')) {
+    b.classList.add('armed'); b.textContent = 'Нажмите ещё раз, чтобы забыть код';
+    clearTimeout(b.t); b.t = setTimeout(() => { b.classList.remove('armed'); b.textContent = 'Забыть код на этом телефоне'; }, 4000);
+    return;
+  }
+  clearTimeout(b.t); b.classList.remove('armed'); b.textContent = 'Забыть код на этом телефоне';
   WD.code = ''; WD.data = null; WD.form = null; localStorage.removeItem('wd_code');
-  $('wd-sheet').close(); if (isOn('scr-inv')) ivRenderMain(); toast('Код сторожа забыт на этом телефоне');
+  ivOpen(); toast('Код сторожа забыт на этом телефоне');
 });
-setInterval(() => { if (document.visibilityState === 'visible' && (isOn('scr-inv') || $('wd-sheet').open)) wdRefresh(); }, 60e3);
+setInterval(() => { if (document.visibilityState === 'visible' && (isOn('scr-inv') || isOn('scr-wd'))) wdRefresh(); }, 60e3);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && isOn('scr-inv') && Date.now() - WD.at > 30e3) wdRefresh(); });
 wdRefresh();
