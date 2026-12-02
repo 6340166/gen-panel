@@ -9,7 +9,7 @@ const WD = {
   code: localStorage.getItem('wd_code') || '',
   data: null, at: 0, err: '', loading: false,
   form: null,  // черновик настроек в открытом окне
-  custom: {auto: false, full: false},  // открыто поле «Другое…»
+  custom: {},  // открыто поле «Другое…»: auto, full, nd
 };
 const WD_GEN = 'Зелёная Белый';
 const WD_RULE = {mains: 'когда вернётся сеть', soc: 'когда батарея зарядится', first: 'когда вернётся сеть или зарядится батарея'};
@@ -79,7 +79,7 @@ function wdBlock(){
 /* ---------- окно настроек ---------- */
 function wdOpen(){
   $('wd-err').textContent = ''; $('wd-err2').textContent = ''; $('wd-foot').hidden = true;
-  WD.form = null; WD.custom = {auto: false, full: false};
+  WD.form = null; WD.custom = {};
   $('wd-key').hidden = !!WD.code; $('wd-form').hidden = !WD.code;
   if (WD.code) { wdFill(); wdLog(); wdRefresh(); }
   else $('wd-code').value = '';
@@ -92,11 +92,11 @@ function wdFill(){
   const pick = (id, v) => { for (const b of $(id).children) b.classList.toggle('on', b.dataset.v === String(v)); };
   pick('wd-en', c.enabled ? 1 : 0); pick('wd-rule', c.stopRule); pick('wd-live', c.live ? 1 : 0);
   // Порог и «заряжать до»: кнопки или своё значение («Другое…»)
-  for (const [k, key] of [['auto', 'autoAt'], ['full', 'stopAt']]) {
+  for (const [k, {key}] of Object.entries(WD_NUM)) {
     const box = $('wd-' + k), v = c[key], custom = WD.custom[k] || ![...box.children].some(b => b.dataset.v === String(v));
     for (const b of box.children) b.classList.toggle('on', custom ? b.dataset.v === 'custom' : b.dataset.v === String(v));
     $('wd-' + k + '-c').hidden = !custom;
-    const inp = $('wd-' + k + '-in'); if (document.activeElement !== inp) inp.value = v;
+    const inp = $('wd-' + k + '-in'); if (document.activeElement !== inp) inp.value = String(v).replace('.', ',');
   }
   $('wd-full-wrap').hidden = c.stopRule === 'mains';
   $('wd-live-note').hidden = !c.live;
@@ -110,7 +110,13 @@ function wdFill(){
 }
 // «Заряжать до» должно быть хотя бы на 10 % выше порога запуска — при подъёме порога подтягиваем его сами
 const wdBump = f => { if (f.stopAt < f.autoAt + 10) f.stopAt = Math.min(100, f.autoAt + 10); };
-const wdPick = c => ({enabled: c.enabled, live: c.live, autoAt: c.autoAt, stopRule: c.stopRule, stopAt: c.stopAt});
+const wdPick = c => ({enabled: c.enabled, live: c.live, autoAt: c.autoAt, stopRule: c.stopRule, stopAt: c.stopAt, noDataH: c.noDataH});
+// Числовые настройки с кнопками и полем «Другое…»
+const WD_NUM = {
+  auto: {key: 'autoAt', lo: 5, hi: 90, step: 1, name: 'Порог запуска', unit: '%'},
+  full: {key: 'stopAt', lo: 20, hi: 100, step: 1, name: '«Заряжать до»', unit: '%'},
+  nd: {key: 'noDataH', lo: 0.5, hi: 12, step: 0.5, name: 'Страховка', unit: 'ч'},
+};
 function wdLog(){
   const l = (WD.data && WD.data.log) || [], s = WD.data && WD.data.st, i = (s && s.inv) || {};
   $('wd-now').textContent = s && s.lastTick
@@ -134,7 +140,7 @@ async function wdSave(){
   $('wd-ok').disabled = true; $('wd-ok').textContent = 'Сохраняю…'; $('wd-err2').textContent = '';
   try {
     WD.data = await wdApi('/api/config', Object.assign(wdPick(WD.form), {cap: ivCap()}));
-    WD.at = Date.now(); WD.form = null; WD.custom = {auto: false, full: false}; wdFill(); wdLog(); toast('Настройки сторожа сохранены');
+    WD.at = Date.now(); WD.form = null; WD.custom = {}; wdFill(); wdLog(); toast('Настройки сторожа сохранены');
     if (isOn('scr-inv')) ivRenderMain();
   } catch (e) { $('wd-err2').textContent = e.message; $('wd-foot').hidden = false; $('wd-ok').disabled = false; }
   $('wd-ok').textContent = 'Сохранить';
@@ -148,24 +154,25 @@ document.addEventListener('click', e => {
   if (grp === 'wd-en') f.enabled = v === '1';
   if (grp === 'wd-rule') f.stopRule = v;
   if (grp === 'wd-live') f.live = v === '1';
-  if (grp === 'wd-auto' || grp === 'wd-full') {
-    const k = grp.slice(3);
+  const k = grp.slice(3);
+  if (WD_NUM[k]) {
     if (v === 'custom') { WD.custom[k] = true; wdFill(); const i = $(grp + '-in'); i.focus(); i.select(); return; }
     WD.custom[k] = false;
-    if (k === 'auto') { f.autoAt = +v; wdBump(f); } else f.stopAt = +v;
+    f[WD_NUM[k].key] = +v; if (k === 'auto') wdBump(f);
   }
   wdFill();
 });
-// своё значение в процентах: порог запуска 5–90, «заряжать до» 20–100
+// своё значение: порог запуска 5–90 %, «заряжать до» 20–100 %, страховка 0,5–12 ч
 document.addEventListener('input', e => {
-  const k = e.target.id === 'wd-auto-in' ? 'auto' : e.target.id === 'wd-full-in' ? 'full' : null; if (!k) return;
+  const m = /^wd-(\w+)-in$/.exec(e.target.id), k = m && m[1], d = k && WD_NUM[k]; if (!d) return;
   const base = WD.form || (WD.data && WD.data.cfg); if (!base) return;
-  const x = Math.round(+e.target.value), [lo, hi] = k === 'auto' ? [5, 90] : [20, 100];
-  if (!(x >= lo && x <= hi)) {
-    $('wd-why').textContent = (k === 'auto' ? 'Порог запуска — от 5 до 90 %' : '«Заряжать до» — от 20 до 100 %') + '. Сейчас введено: ' + (e.target.value || 'ничего') + '.';
+  const raw = parseFloat(String(e.target.value).replace(',', '.')), x = Math.round(raw / d.step) * d.step;
+  if (!(x >= d.lo && x <= d.hi)) {
+    const f = n => String(n).replace('.', ',');
+    $('wd-why').textContent = `${d.name} — от ${f(d.lo)} до ${f(d.hi)} ${d.unit}. Сейчас введено: ${e.target.value || 'ничего'}.`;
     $('wd-foot').hidden = false; $('wd-ok').hidden = false; $('wd-ok').disabled = true; return;
   }
-  WD.form = Object.assign({}, base, k === 'auto' ? {autoAt: x} : {stopAt: x});
+  WD.form = Object.assign({}, base, {[d.key]: x});
   if (k === 'auto') wdBump(WD.form);
   wdFill();
 });

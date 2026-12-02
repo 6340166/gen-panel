@@ -436,6 +436,12 @@ dialog p{margin:0 0 20px;color:var(--mute);line-height:1.45}
           <div class="t-opts wd-1" id="wd-live"><button data-v="0">Вхолостую<small>Только писать в журнал, что сделал бы</small></button><button data-v="1">Нажимать «Авто» и «Стоп»</button></div>
           <p class="wd-warn" id="wd-live-note" hidden>Сторож будет сам переключать генератор «Зелёная Белый».</p>
         </div>
+        <div class="box">
+          <div class="wd-h">Если данные инвертора пропали, остановить генератор через</div>
+          <div class="t-opts" id="wd-nd"><button data-v="1">1 ч</button><button data-v="2">2 ч</button><button data-v="3">3 ч</button><button data-v="4">4 ч</button><button data-v="6">6 ч</button><button data-v="custom">Другое…</button></div>
+          <div class="t-custom" id="wd-nd-c" hidden><label class="t-row"><span>Через</span><input id="wd-nd-in" type="text" inputmode="decimal" placeholder="4"><span>ч</span></label></div>
+          <p class="wd-note">Страховка на случай, если SmartESS или интернет на объекте пропадут, пока генератор работает по команде сторожа: заряда тогда не видно. Пока данные идут, генератор работает до заданного заряда. Возврат сети сторож видит по контроллеру и без них.</p>
+        </div>
       </div>
       <h2 class="sect">Журнал</h2>
       <p class="wd-note" id="wd-now"></p>
