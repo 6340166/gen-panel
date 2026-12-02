@@ -105,8 +105,11 @@ function wdFill(){
     : `Генератор запустится при ${c.autoAt} % и остановится, когда батарея зарядится до ${c.stopAt} %${c.stopRule === 'first' ? ', или раньше, если вернётся сеть' : ''}.`;
   $('wd-full-note').classList.toggle('wd-bad', bad);
   const changed = WD.data && JSON.stringify(wdPick(c)) !== JSON.stringify(wdPick(WD.data.cfg));
+  $('wd-why').textContent = changed && bad ? $('wd-full-note').textContent : '';
   $('wd-foot').hidden = !changed && !$('wd-err2').textContent; $('wd-ok').hidden = !changed; $('wd-ok').disabled = bad;
 }
+// «Заряжать до» должно быть хотя бы на 10 % выше порога запуска — при подъёме порога подтягиваем его сами
+const wdBump = f => { if (f.stopAt < f.autoAt + 10) f.stopAt = Math.min(100, f.autoAt + 10); };
 const wdPick = c => ({enabled: c.enabled, live: c.live, autoAt: c.autoAt, stopRule: c.stopRule, stopAt: c.stopAt});
 function wdLog(){
   const l = (WD.data && WD.data.log) || [], s = WD.data && WD.data.st, i = (s && s.inv) || {};
@@ -149,7 +152,7 @@ document.addEventListener('click', e => {
     const k = grp.slice(3);
     if (v === 'custom') { WD.custom[k] = true; wdFill(); const i = $(grp + '-in'); i.focus(); i.select(); return; }
     WD.custom[k] = false;
-    if (k === 'auto') f.autoAt = +v; else f.stopAt = +v;
+    if (k === 'auto') { f.autoAt = +v; wdBump(f); } else f.stopAt = +v;
   }
   wdFill();
 });
@@ -158,8 +161,12 @@ document.addEventListener('input', e => {
   const k = e.target.id === 'wd-auto-in' ? 'auto' : e.target.id === 'wd-full-in' ? 'full' : null; if (!k) return;
   const base = WD.form || (WD.data && WD.data.cfg); if (!base) return;
   const x = Math.round(+e.target.value), [lo, hi] = k === 'auto' ? [5, 90] : [20, 100];
-  if (!(x >= lo && x <= hi)) { $('wd-foot').hidden = false; $('wd-ok').hidden = false; $('wd-ok').disabled = true; return; }
+  if (!(x >= lo && x <= hi)) {
+    $('wd-why').textContent = (k === 'auto' ? 'Порог запуска — от 5 до 90 %' : '«Заряжать до» — от 20 до 100 %') + '. Сейчас введено: ' + (e.target.value || 'ничего') + '.';
+    $('wd-foot').hidden = false; $('wd-ok').hidden = false; $('wd-ok').disabled = true; return;
+  }
   WD.form = Object.assign({}, base, k === 'auto' ? {autoAt: x} : {stopAt: x});
+  if (k === 'auto') wdBump(WD.form);
   wdFill();
 });
 $('wd-save-code').addEventListener('click', wdSaveCode);

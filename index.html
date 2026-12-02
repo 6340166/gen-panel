@@ -306,6 +306,8 @@ dialog p{margin:0 0 20px;color:var(--mute);line-height:1.45}
 .wd-foot{position:sticky;bottom:0;margin:12px -16px -40px;padding:10px 16px calc(12px + env(safe-area-inset-bottom));background:var(--plate);box-shadow:0 -1px 0 var(--rule);display:grid;gap:6px;z-index:5}
 .wd-foot[hidden]{display:none}
 .wd-foot .err:empty{display:none}
+.wd-why{font-size:14px;line-height:1.4;color:#6f1d16;background:var(--red-bg);border-radius:10px;padding:8px 12px}
+.wd-why:empty{display:none}
 .wd-note{font-size:14px;color:var(--mute);line-height:1.4;margin:-6px 2px 4px}
 .box > .wd-note{margin:-6px 0 2px}
 #wd-now{margin:-4px 2px 10px}
@@ -442,6 +444,7 @@ dialog p{margin:0 0 20px;color:var(--mute);line-height:1.45}
     </div>
     <div class="wd-foot" id="wd-foot" hidden>
       <div class="err" id="wd-err2" role="alert"></div>
+      <div class="wd-why" id="wd-why"></div>
       <button class="primary" id="wd-ok">Сохранить</button>
     </div>
   </section>
