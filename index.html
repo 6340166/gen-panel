@@ -746,7 +746,11 @@ function onBin(buf){
   let d = S.devs.get(did);
   if (!d) { d = {did, sid:ascii(b, 37, 23), rank:2e9}; S.devs.set(did, d); }
   d.clr = b.getUint8(36);
-  d.leds = []; for (let i = 0; i < 8; i++) d.leds.push(b.getUint8(72 + i));
+  // «Лампочки» иногда приходят пустыми: все нули, даже у кнопки текущего режима (03.12.2026 у OFFICE — 1 кадр из 4).
+  // О контакторах такой кадр ничего не говорит: держим последние настоящие лампочки до 5 мин, потом — «неизвестно».
+  const L = []; for (let i = 0; i < 8; i++) L.push(b.getUint8(72 + i));
+  if (ledsOk(L)) { d.leds = L; d.ledsAt = Date.now(); }
+  else if (!(d.ledsAt && Date.now() - d.ledsAt < 300e3)) d.leds = null;
   d.alarmAdr = b.getInt16(82, true); d.alarmCnt = b.getInt16(84, true);
   d.rx = Date.now(); d.rts = 0; d.cached = false;
   if (type === T_DEV2 && body.byteLength >= 128) { const m = b.getUint32(120, true); if (m > 0) d.rts = m * 10; }
@@ -784,6 +788,8 @@ function fmt(x, dec = 0){
   return x.toLocaleString('ru-RU', {minimumFractionDigits:dec, maximumFractionDigits:dec});
 }
 const bit2 = (leds, pos) => leds ? (leds[pos >> 3] >> (pos & 7)) & 3 : 0;
+// Настоящие лампочки: горит хотя бы одна кнопка режима (Test, Run, Manual, Auto, Stop). Иначе кадр пришёл без них.
+const ledsOk = L => Array.isArray(L) && L.length >= 4 && [16, 18, 20, 22, 30].some(p => bit2(L, p) > 0);
 function lamps(d){
   const L = d.leds, dt = d.dv && d.dv.byteLength > 11 ? d.dv.getUint16(9, true) : 0;
   const model = (d.mid || '').slice(4);
@@ -793,9 +799,10 @@ function lamps(d){
     ...power(d),
   };
 }
-// Есть ли сеть и генератор и кто питает объект. Определяем по измеренным напряжениям, токам и мощности:
-// «лампочки» в пакете у D-300 разложены иначе, чем у D-500 (на OFFICE они показывали «нет сети» при 250 В).
-// Лампочки остаются запасным вариантом, если измерений в данных нет.
+// Есть ли сеть и генератор и кто питает объект. Определяем по измеренным напряжениям, токам и мощности.
+// «Лампочки» у D-300 MK2 и D-500 разложены одинаково (проверено 03.12.2026), но часть кадров приходит с пустыми
+// лампочками — так OFFICE показывал «нет сети» при 250 В. Пустые лампочки отсеивает ledsOk при приёме кадра.
+// Для наличия сети лампочки — только запасной вариант, если измерений в данных нет.
 function power(d){
   const L = d.leds;
   const mV = avg3(d, 'mL1', 'mL2', 'mL3'), gV = avg3(d, 'gL1', 'gL2', 'gL3');
@@ -807,12 +814,14 @@ function power(d){
   // Контактор сети — бит 2 «лампочек» (по нему рисует схему сайт Rainbow Scada).
   // Контроллер размыкает его, когда сеть вне заданных пределов, даже если напряжение есть.
   // Ток по сети — прямое доказательство, что контактор замкнут.
-  const hasLeds = Array.isArray(L) && L.length >= 4;
+  const hasLeds = ledsOk(L);
   const mI = avg3(d, 'mI1', 'mI2', 'mI3');
   const mainsCB = mainsOk && ((Number.isFinite(mI) && mI > 1) || (hasLeds ? bit2(L, 2) > 0 : !genCB));
   // Напряжение есть, но контроллер сеть не принял: контактор сети разомкнут, генератор нагрузку не держит.
   const mainsRejected = mainsOk && hasLeds && !mainsCB && !genCB;
-  return {mainsOk, genOk, genCB, mainsCB, mainsRejected};
+  // Известно ли положение контакторов точно (по лампочкам или по току), а не предположено
+  const mainsCBsure = hasLeds || (Number.isFinite(mI) && mI > 1), genCBsure = hasLeds || genLoaded;
+  return {mainsOk, genOk, genCB, mainsCB, mainsRejected, mainsCBsure, genCBsure};
 }
 const ledCls = v => v === 2 ? 'g' : v ? 'y' : '';
 function ageSec(d){
@@ -983,7 +992,8 @@ function renderPar(d){
     ${one('Активная мощность', p+'P', 1, 'кВт')}
     ${one('Полная мощность', p+'S', 1, 'кВА')}
     ${one('cos φ', p+'PF', 2, '')}
-    <tr><th>Контактор</th><td colspan="3">${(p === 'm' ? l.mainsCB : l.genCB) ? 'замкнут' : 'разомкнут'}</td><td class="u"></td></tr>
+    <tr><th>Контактор</th><td colspan="3">${(p === 'm' ? l.mainsOk && !l.mainsCBsure : l.genOk && !l.genCBsure) ? 'нет данных'
+      : (p === 'm' ? l.mainsCB : l.genCB) ? 'замкнут' : 'разомкнут'}</td><td class="u"></td></tr>
     </tbody></table></div>`;
   $('pane-par').innerHTML = `
     ${side('m', 'Сеть', l.mainsOk, 'grid')}
