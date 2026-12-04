@@ -18,7 +18,7 @@ const SOC_TAB_AH = 610;
 
 const IV = {
   cfg: (() => { try { return JSON.parse(localStorage.getItem('ess') || 'null') || {}; } catch { return {}; } })(),
-  last: null, lastAt: 0, hist: new Map(), histAt: 0, histDays: new Set(), err: '', loading: false,
+  last: null, lastAt: 0, hist: new Map(), histAt: 0, histTo: 0, err: '', loading: false,
   errWhy: '', histWhy: '', // короткая причина: код сервера (ERR_SYSTEM_EXCEPTION) или «нет связи»
   util: null,      // {a, at} — ток зарядки от сети, подтверждённый прямым чтением с инвертора
   pend: null,      // {a, at} — отправлена новая настройка, ждём подтверждения
@@ -104,38 +104,113 @@ function ivRow(get){
     cut: ivNum(get('Low Battery Cut-off Voltage')),
   };
 }
-async function ivLoadLast(){
-  const arr = await ivReq('queryDeviceLastData', {...ivDev(), i18n: 'en'});
-  const m = new Map(); for (const x of arr || []) if (!m.has(x.title)) m.set(x.title, x.val);
-  const r = ivRow(k => m.get(k));
-  if (Number.isFinite(r.t)) { IV.last = r; IV.hist.set(r.t, r); try { localStorage.setItem('ess_last', JSON.stringify(r)); } catch {} }
-  IV.lastAt = Date.now();
+/* С 04.12.2026 старые queryDeviceLastData и queryDeviceDataOneDayPaging на любой день отвечают ERR_SYSTEM_EXCEPTION.
+   Сайт DessMonitor берёт записи инвертора новым запросом deviceDats (web.dessmonitor.com): GET, подпись —
+   HMAC-SHA256(путь, secret), как у быстрого канала. Записи идут от новых к старым, примерно раз в 50 с (~1700 за сутки). */
+async function ivHmac(path){
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(IV.cfg.secret), {name: 'HMAC', hash: 'SHA-256'}, false, ['sign']);
+  return [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(path)))].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+async function ivWeb(path, params){
+  if (!IV.cfg.token || !(IV.cfg.exp > Date.now() + 3600e3)) { await ivAuth(); ivSave(); }
+  const host = path.startsWith('/drt/') ? 'https://web.dessmonitor.com' : 'https://api.valueclouds.com';
+  const go = async () => {
+    let r;
+    try { r = await fetch(host + path + '?' + new URLSearchParams(params), {cache: 'no-store',
+      headers: {token: IV.cfg.token, sign: await ivHmac(path), project: 'DESS', i18n: 'en_US'}}); }
+    catch { throw Object.assign(new Error('Нет связи с сервером SmartESS'), {why: 'нет связи'}); }
+    if (!r.ok) throw Object.assign(new Error('Сервер SmartESS не отвечает (' + r.status + ')'), {why: 'код ' + r.status});
+    return r.json();
+  };
+  let j = await go();
+  // Чем этот сервер отвечает на устаревший ключ, не знаем: при отказе входим заново, но не чаще раза в 10 минут.
+  if (j.code !== 0 && !(Date.now() - (IV.reauthAt || 0) < 10 * 60e3)) { IV.reauthAt = Date.now(); await ivAuth(); ivSave(); j = await go(); }
+  if (j.code !== 0) { const m = String(j.message || j.errorMessage || j.code);
+    throw Object.assign(new Error('Сервер SmartESS ответил ошибкой: ' + m), {why: m}); }
+  return j.data || {};
 }
 function ivDayStr(ms){
   const tz = IV.cfg.dev && IV.cfg.dev.tz;
   if (tz == null) { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
   return new Date(ms + tz * 1000).toISOString().slice(0, 10);
 }
-async function ivLoadDay(date, maxPages){
-  for (let p = 0; p < maxPages; p++) {
-    let dat;
-    // Если сервер не отдал дальнюю страницу (например, пустую, когда строк ровно 100 или 200), оставляем то, что уже пришло.
-    try { dat = await ivReq('queryDeviceDataOneDayPaging', {i18n: 'en_US', source: '1', page: String(p), pagesize: '100', date, ...ivDev()}); }
-    catch (e) { if (p) break; throw e; }
-    const idx = new Map(); (dat.title || []).forEach((x, i) => { if (!idx.has(x.title)) idx.set(x.title, i); });
-    const rows = dat.row || [];
-    for (const row of rows) { const f = row.field || []; const r = ivRow(k => f[idx.get(k)]); if (Number.isFinite(r.t)) IV.hist.set(r.t, r); }
-    if (rows.length < 100) break;
+// Одна страница записей за день (страницы с 1). Названия столбцов те же, что раньше, только «timestamp» строчными.
+async function ivDay(date, page, size){
+  const d = await ivWeb('/drt/api/auth/web/deviceDats', {page: String(page), pageSize: String(size), ...ivDev(), date, i18n: 'en_US'});
+  const idx = new Map();
+  (d.title || []).forEach((x, i) => { const k = String(x && typeof x === 'object' ? x.title : x).toLowerCase(); if (!idx.has(k)) idx.set(k, i); });
+  const raw = d.row || [];
+  const rows = raw.map(row => { const f = row.field || []; return ivRow(k => f[idx.get(k.toLowerCase())]); }).filter(r => Number.isFinite(r.t));
+  return {rows, n: raw.length};
+}
+// Основной способ — deviceDats. Старые запросы держим про запас (просьба владельца 05.12.2026):
+// если новый не отвечает полчаса, а для среза ещё и быстрый канал молчит, пробуем старый.
+const IV_OLD_AFTER = 30 * 60e3;
+async function ivViaNew(fnNew, fnOld, needLiveDown){
+  try { const r = await fnNew(); IV.newFailAt = 0; return r; }
+  catch (e) {
+    if (!IV.newFailAt) IV.newFailAt = Date.now();
+    if (Date.now() - IV.newFailAt < IV_OLD_AFTER || (needLiveDown && ivLiveOk())) throw e;
+    try { return await fnOld(); } catch { throw e; } // старый тоже не ответил — показываем ошибку основного
   }
 }
-// История за сутки с лишним: при первом запуске целиком за сегодня и вчера, дальше — только свежая страница.
+async function ivLastNew(){
+  const now = Date.now();
+  let {rows} = await ivDay(ivDayStr(now), 1, 1);
+  if (!rows.length) rows = (await ivDay(ivDayStr(now - 86400e3), 1, 1)).rows; // сразу после полуночи сегодняшних записей ещё нет
+  IV.lastVia = 'new';
+  return rows[0] || null;
+}
+async function ivLastOld(){
+  const arr = await ivReq('queryDeviceLastData', {...ivDev(), i18n: 'en'});
+  const m = new Map(); for (const x of arr || []) if (!m.has(x.title)) m.set(x.title, x.val);
+  const r = ivRow(k => m.get(k));
+  IV.lastVia = 'old';
+  return Number.isFinite(r.t) ? r : null;
+}
+async function ivLoadLast(){
+  const r = await ivViaNew(ivLastNew, ivLastOld, true);
+  if (r) { IV.last = r; IV.hist.set(r.t, r); try { localStorage.setItem('ess_last', JSON.stringify(r)); } catch {} }
+  IV.lastAt = Date.now();
+}
 async function ivLoadHist(){
-  const now = Date.now(), today = ivDayStr(now), yest = ivDayStr(now - 86400e3);
-  if (!IV.histDays.has(today + yest)) {
-    await ivLoadDay(today, 4); await ivLoadDay(yest, 4); IV.histDays = new Set([today + yest]);
-  } else await ivLoadDay(today, 1);
+  await ivViaNew(ivHistNew, ivHistOld, false);
+  const now = Date.now();
   for (const t of IV.hist.keys()) if (t < now - 30 * 3600e3) IV.hist.delete(t);
-  IV.histAt = Date.now();
+  IV.histAt = now;
+}
+// Старый способ: страницы с 0 по 100 записей, свежая — нулевая; до 4 страниц за сегодня и вчера.
+async function ivHistOld(){
+  const now = Date.now();
+  for (const date of [ivDayStr(now), ivDayStr(now - 86400e3)]) {
+    for (let p = 0; p < 4; p++) {
+      let dat;
+      try { dat = await ivReq('queryDeviceDataOneDayPaging', {i18n: 'en_US', source: '1', page: String(p), pagesize: '100', date, ...ivDev()}); }
+      catch (e) { if (p) break; throw e; }
+      const idx = new Map(); (dat.title || []).forEach((x, i) => { if (!idx.has(x.title)) idx.set(x.title, i); });
+      const rows = dat.row || [];
+      for (const row of rows) { const f = row.field || []; const r = ivRow(k => f[idx.get(k)]); if (Number.isFinite(r.t)) IV.hist.set(r.t, r); }
+      if (rows.length < 100) break;
+    }
+  }
+}
+// История за сутки: листаем от новых записей к старым, пока не дойдём до уже загруженного
+// (при первом запуске — до «сейчас минус сутки»). Обычно это одна короткая страница.
+async function ivHistNew(){
+  const now = Date.now(), from = Math.max(IV.histTo || 0, now - 24 * 3600e3 - 10 * 60e3);
+  const size = now - from > 30 * 60e3 ? 100 : 20;
+  let newest = 0;
+  for (const day of [ivDayStr(now), ivDayStr(now - 86400e3)]) {
+    let reached = false;
+    for (let p = 1; p <= 30; p++) {
+      const {rows, n} = await ivDay(day, p, size);
+      for (const r of rows) { IV.hist.set(r.t, r); if (r.t > newest) newest = r.t; }
+      if (rows.length && rows[rows.length - 1].t <= from) { reached = true; break; }
+      if (n < size || !rows.length) break; // день кончился
+    }
+    if (reached) break;
+  }
+  if (newest) IV.histTo = newest;
 }
 const ivRows = () => [...IV.hist.values()].sort((a, b) => a.t - b.t);
 
@@ -282,6 +357,7 @@ async function ivRefresh(force){
 function ivErrNote(){
   const live = ivLiveOk(), s = [];
   if (IV.err && !live) s.push(`<div class="hero-sub hero-err">${esc(IV.err)}</div>`);
+  if (!IV.err && IV.lastVia === 'old' && !live) s.push('<div class="hero-note">Основной запрос SmartESS не отвечает больше получаса, данные взяты старым способом.</div>');
   const what = [IV.err && live ? 'пятиминутный срез' : '', IV.histWhy ? 'историю за сутки' : ''].filter(Boolean);
   if (what.length) {
     const why = [...new Set([IV.err && live ? IV.errWhy : '', IV.histWhy].filter(Boolean))].join(', ');
@@ -435,18 +511,29 @@ function ivRenderBat(){
   ivBindChart();
 }
 
+// Записи идут раз в ~50 с — это около 5 точек на пиксель графика. Для рисования усредняем по step.
+function ivThin(rows, step){
+  const out = []; let g = [];
+  const flush = () => { if (!g.length) return;
+    const m = k => { let s = 0, n = 0; for (const x of g) if (Number.isFinite(x[k])) { s += x[k]; n++; } return n ? s / n : NaN; };
+    out.push({...g[g.length - 1], t: m('t'), w: m('w'), va: m('va'), vb: m('vb'), ic: m('ic'), id: m('id'), vin: m('vin'), vout: m('vout')}); g = []; };
+  for (const x of rows) { if (g.length && Math.floor(x.t / step) !== Math.floor(g[0].t / step)) flush(); g.push(x); }
+  flush();
+  return out;
+}
 function ivCharts(){
   const now = Date.now(), from = now - 24 * 3600e3;
-  const rows = ivRows().filter(x => x.t >= from);
-  if (rows.length < 3) return IV.histWhy && !IV.histAt ? '' : `<p class="hint">${IV.histAt ? 'Нет данных за сутки.' : 'Загружаю историю…'}</p>`;
-  IV.chartRows = rows; IV.chartFrom = from; IV.chartTo = now;
+  const raw = ivRows().filter(x => x.t >= from);
+  if (raw.length < 3) return IV.histWhy && !IV.histAt ? '' : `<p class="hint">${IV.histAt ? 'Нет данных за сутки.' : 'Загружаю историю…'}</p>`;
+  IV.chartRows = raw; IV.chartFrom = from; IV.chartTo = now; // палец показывает настоящие записи
+  const rows = ivThin(raw, 3 * 60e3);
   const W = 360, L = 34, Rr = 6;
   const X = t => L + (t - from) / (now - from) * (W - L - Rr);
   // полосы «работали от батареи»
   const bands = H => { let s = '', st = null;
-    rows.forEach((x, i) => { const b = ivOnBat(x);
+    raw.forEach((x, i) => { const b = ivOnBat(x);
       if (b && st == null) st = x.t;
-      if ((!b || i === rows.length - 1) && st != null) { const e = b ? x.t : x.t; s += `<rect x="${X(st).toFixed(1)}" y="4" width="${Math.max(1, X(e) - X(st)).toFixed(1)}" height="${H - 22}" class="ch-band"/>`; st = null; } });
+      if ((!b || i === raw.length - 1) && st != null) { const e = b ? x.t : x.t; s += `<rect x="${X(st).toFixed(1)}" y="4" width="${Math.max(1, X(e) - X(st)).toFixed(1)}" height="${H - 22}" class="ch-band"/>`; st = null; } });
     return s; };
   const ticks = H => { let s = ''; const d = new Date(from); d.setMinutes(0, 0, 0);
     for (let t = d.getTime() + 3600e3; t < now; t += 3600e3) { const hh = new Date(t).getHours(); if (hh % 6) continue;
@@ -553,7 +640,7 @@ async function ivLogin(e){
     await ivAuth(usr, pw);
     IV.cfg.dev = await ivFind();
     ivSave(); $('iv-pass').value = ''; $('inv-login').close();
-    IV.last = null; IV.hist.clear(); IV.histDays.clear(); IV.histAt = 0;
+    IV.last = null; IV.hist.clear(); IV.histTo = 0; IV.histAt = 0;
     ivOpen(); ivRefresh(true); ivLiveWanted();
   } catch (err) { IV.cfg = {cap: IV.cfg.cap}; $('iv-err').textContent = err.message; }
   $('iv-go').disabled = false;
@@ -568,8 +655,7 @@ const LIVE = {ws: null, want: false, retryT: 0, pingT: 0, cacheT: 0, row: null, 
 const ST_CN = {'市电模式': 'Line Mode', '逆变模式': 'Invert Mode', '电池模式': 'Battery Mode', '故障模式': 'Fault Mode', '待机模式': 'Standby Mode', '节能模式': 'Power Saving Mode', '上电模式': 'Power On'};
 async function ivMicro(path, body){
   if (!IV.cfg.token || !(IV.cfg.exp > Date.now() + 3600e3)) { await ivAuth(); ivSave(); }
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(IV.cfg.secret), {name: 'HMAC', hash: 'SHA-256'}, false, ['sign']);
-  const sign = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(path)))].map(x => x.toString(16).padStart(2, '0')).join('');
+  const sign = await ivHmac(path);
   const r = await fetch('https://api.valueclouds.com' + path, {method: 'POST', body: JSON.stringify(body),
     headers: {'Content-Type': 'application/json', token: IV.cfg.token, sign, project: 'DESS', i18n: 'en'}});
   const j = await r.json();
@@ -676,7 +762,7 @@ document.addEventListener('click', e => {
 $('ish-ok').addEventListener('click', () => {
   const a = ivAsk; ivAsk = null; $('isheet').close(); if (!a) return;
   if (a.kind === 'util') ivSetUtil(a.a);
-  if (a.kind === 'logout') { const cap = IV.cfg.cap; ivLiveStop(); LIVE.row = null; IV.cfg = cap ? {cap} : {}; ivSave(); localStorage.removeItem('ess_last'); IV.last = null; IV.hist.clear(); IV.histDays.clear(); show('list'); render(); ivRender(); }
+  if (a.kind === 'logout') { const cap = IV.cfg.cap; ivLiveStop(); LIVE.row = null; IV.cfg = cap ? {cap} : {}; ivSave(); localStorage.removeItem('ess_last'); IV.last = null; IV.hist.clear(); IV.histTo = 0; show('list'); render(); ivRender(); }
 });
 $('ish-cancel').addEventListener('click', () => { ivAsk = null; $('isheet').close(); });
 $('isheet').addEventListener('click', e => { if (e.target === $('isheet')) { ivAsk = null; $('isheet').close(); } });
