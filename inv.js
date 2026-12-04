@@ -19,6 +19,7 @@ const SOC_TAB_AH = 610;
 const IV = {
   cfg: (() => { try { return JSON.parse(localStorage.getItem('ess') || 'null') || {}; } catch { return {}; } })(),
   last: null, lastAt: 0, hist: new Map(), histAt: 0, histDays: new Set(), err: '', loading: false,
+  errWhy: '', histWhy: '', // короткая причина: код сервера (ERR_SYSTEM_EXCEPTION) или «нет связи»
   util: null,      // {a, at} — ток зарядки от сети, подтверждённый прямым чтением с инвертора
   pend: null,      // {a, at} — отправлена новая настройка, ждём подтверждения
   cursor: null,
@@ -41,8 +42,8 @@ async function ivRaw(action, params, pwSha){
   const sign = await ivSha1(salt + (pwSha ? pwSha : c.secret + c.token) + act);
   const url = ESS.base + '?sign=' + sign + '&salt=' + salt + (pwSha ? '' : '&token=' + c.token) + act;
   let r;
-  try { r = await fetch(url, {cache: 'no-store'}); } catch { throw new Error('Нет связи с сервером SmartESS'); }
-  if (!r.ok) throw new Error('Сервер SmartESS не отвечает (' + r.status + ')');
+  try { r = await fetch(url, {cache: 'no-store'}); } catch { throw Object.assign(new Error('Нет связи с сервером SmartESS'), {why: 'нет связи'}); }
+  if (!r.ok) throw Object.assign(new Error('Сервер SmartESS не отвечает (' + r.status + ')'), {why: 'код ' + r.status});
   return r.json();
 }
 function ivErrText(j){
@@ -50,17 +51,22 @@ function ivErrText(j){
   if (j.err === 261 || /USR|PWD|PASS/i.test(d)) return 'Неверный логин или пароль SmartESS';
   return 'Сервер SmartESS ответил ошибкой: ' + (d || j.err);
 }
+const ivFail = j => Object.assign(new Error(ivErrText(j)), {why: String(j.desc || j.err)});
 async function ivAuth(usr = IV.cfg.usr, pw = IV.cfg.pw){
   const j = await ivRaw('authSource', {usr, 'company-key': ESS.company, source: '1',
     _app_client_: 'web', _app_id_: 'gen-panel', _app_version_: '1.0'}, pw);
-  if (j.err !== 0 || !j.dat || !j.dat.token) throw new Error(ivErrText(j));
+  if (j.err !== 0 || !j.dat || !j.dat.token) throw ivFail(j);
   Object.assign(IV.cfg, {usr, pw, token: j.dat.token, secret: j.dat.secret, exp: Date.now() + j.dat.expire * 1000});
 }
 async function ivReq(action, params){
   if (!IV.cfg.token || !(IV.cfg.exp > Date.now() + 3600e3)) { await ivAuth(); ivSave(); }
   let j = await ivRaw(action, params);
   if (j.err === 10 || j.err === 4) { await ivAuth(); ivSave(); j = await ivRaw(action, params); } // ключ истёк
-  if (j.err !== 0) throw new Error(ivErrText(j));
+  // Общий сбой на стороне сервера (ERR_SYSTEM_EXCEPTION) пробуем ещё раз через 3 с. Команды инвертору не повторяем.
+  if (j.err !== 0 && /SYSTEM_EXCEPTION/i.test(j.desc || '') && action !== 'ctrlDevice') {
+    await new Promise(res => setTimeout(res, 3000)); j = await ivRaw(action, params);
+  }
+  if (j.err !== 0) throw ivFail(j);
   return j.dat;
 }
 const ivDev = () => { const d = IV.cfg.dev; return {pn: d.pn, devcode: d.devcode, devaddr: d.devaddr, sn: d.sn}; };
@@ -112,7 +118,10 @@ function ivDayStr(ms){
 }
 async function ivLoadDay(date, maxPages){
   for (let p = 0; p < maxPages; p++) {
-    const dat = await ivReq('queryDeviceDataOneDayPaging', {i18n: 'en_US', source: '1', page: String(p), pagesize: '100', date, ...ivDev()});
+    let dat;
+    // Если сервер не отдал дальнюю страницу (например, пустую, когда строк ровно 100 или 200), оставляем то, что уже пришло.
+    try { dat = await ivReq('queryDeviceDataOneDayPaging', {i18n: 'en_US', source: '1', page: String(p), pagesize: '100', date, ...ivDev()}); }
+    catch (e) { if (p) break; throw e; }
     const idx = new Map(); (dat.title || []).forEach((x, i) => { if (!idx.has(x.title)) idx.set(x.title, i); });
     const rows = dat.row || [];
     for (const row of rows) { const f = row.field || []; const r = ivRow(k => f[idx.get(k)]); if (Number.isFinite(r.t)) IV.hist.set(r.t, r); }
@@ -258,14 +267,28 @@ async function ivRefresh(force){
   if (!ivOn() || IV.loading) return;
   if (!force && document.visibilityState !== 'visible') return;
   IV.loading = true;
-  try {
-    await ivLoadLast();
-    ivRender(); // карточку обновляем сразу, история догрузится следом
-    if (force || Date.now() - IV.histAt > 5 * 60e3) await ivLoadHist();
-    IV.err = '';
-  } catch (e) { IV.err = e.message; }
+  try { await ivLoadLast(); IV.err = ''; IV.errWhy = ''; }
+  catch (e) { IV.err = e.message; IV.errWhy = e.why || e.message; }
+  ivRender(); // карточку обновляем сразу, история догрузится следом
+  // История — отдельно: её сбой не прячет свежий срез, и наоборот. Не пришла — повторим через минуту.
+  if (force || Date.now() - IV.histAt > 5 * 60e3) {
+    try { await ivLoadHist(); IV.histWhy = ''; }
+    catch (e) { IV.histWhy = e.why || e.message; }
+  }
   IV.loading = false;
   ivRender();
+}
+// Что не пришло с сервера. Пока работает быстрый канал, цифры на экране верные — пишем спокойно, без красного.
+function ivErrNote(){
+  const live = ivLiveOk(), s = [];
+  if (IV.err && !live) s.push(`<div class="hero-sub hero-err">${esc(IV.err)}</div>`);
+  const what = [IV.err && live ? 'пятиминутный срез' : '', IV.histWhy ? 'историю за сутки' : ''].filter(Boolean);
+  if (what.length) {
+    const why = [...new Set([IV.err && live ? IV.errWhy : '', IV.histWhy].filter(Boolean))].join(', ');
+    s.push(`<div class="hero-note">Сервер SmartESS не отдал ${what.join(' и ')} (${esc(why)}).` +
+      `${live ? ' Цифры выше идут по быстрому каналу, им можно верить.' : ''} Приложение повторит запрос через минуту.</div>`);
+  }
+  return s.join('');
 }
 
 /* ---------- отрисовка ---------- */
@@ -353,7 +376,7 @@ function ivRenderMain(){
       ${ivPath(r)}
       ${ivWarnHtml(r)}
       <div class="hero-age"><span class="${fresh ? '' : 'stale'}" id="inv-age">${ivAgeText(r)}</span><span>${r.live ? 'обновляются каждые ~5 с' : 'обновляются раз в 5 мин'}</span></div>
-      ${IV.err ? `<div class="hero-sub" style="margin-top:8px;color:var(--red)">${esc(IV.err)}</div>` : ''}
+      ${ivErrNote()}
     </div>
 
     <h2 class="sect">Дом</h2>
@@ -390,6 +413,7 @@ function ivRenderBat(){
     <label class="cap-row">Полезная ёмкость батареи <input id="inv-cap" type="number" inputmode="numeric" min="50" max="2000" value="${ivCap()}"> А·ч</label>
 
     <h2 class="sect">За последние сутки</h2>
+    ${IV.histWhy ? `<p class="hint">История не обновилась: сервер SmartESS ответил ${esc(IV.histWhy)}. Приложение повторит запрос через минуту.</p>` : ''}
     <div class="chart-read" id="chart-read">Проведите пальцем по графику, чтобы увидеть значения.</div>
     <div id="charts">${ivCharts()}</div>
 
@@ -414,7 +438,7 @@ function ivRenderBat(){
 function ivCharts(){
   const now = Date.now(), from = now - 24 * 3600e3;
   const rows = ivRows().filter(x => x.t >= from);
-  if (rows.length < 3) return `<p class="hint">${IV.histAt ? 'Нет данных за сутки.' : 'Загружаю историю…'}</p>`;
+  if (rows.length < 3) return IV.histWhy && !IV.histAt ? '' : `<p class="hint">${IV.histAt ? 'Нет данных за сутки.' : 'Загружаю историю…'}</p>`;
   IV.chartRows = rows; IV.chartFrom = from; IV.chartTo = now;
   const W = 360, L = 34, Rr = 6;
   const X = t => L + (t - from) / (now - from) * (W - L - Rr);
