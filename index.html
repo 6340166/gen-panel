@@ -107,8 +107,8 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .sh-warn{color:var(--red);font-weight:600;line-height:1.4;margin:-6px 0 18px}
 
 /* ---------- вкладки ---------- */
-.tabs{display:grid;grid-template-columns:1fr 1fr;background:#d6dad2;border-radius:12px;padding:4px;margin-bottom:14px}
-.tabs button{border:0;background:none;padding:10px;border-radius:9px;font-size:16px;font-weight:600;color:var(--mute);cursor:pointer}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);background:#d6dad2;border-radius:12px;padding:4px;margin-bottom:14px}
+.tabs button{border:0;background:none;padding:10px 4px;border-radius:9px;font-size:15px;font-weight:600;color:var(--mute);cursor:pointer}
 .tabs button.on{background:var(--face);color:var(--ink);box-shadow:0 1px 2px rgba(27,34,41,.12)}
 .pane{display:none}.pane.on{display:block}
 
@@ -284,6 +284,32 @@ dialog p{margin:0 0 20px;color:var(--mute);line-height:1.45}
 .lg-in{color:var(--blue)} .lg-out{color:#a06e00}
 .inv-out{display:block;margin:26px auto 0}
 
+/* ---------- история сети ---------- */
+.t-opts.hs-per{grid-template-columns:repeat(4,1fr);margin-bottom:12px}
+.t-opts.hs-per button{font-size:15px;padding:12px 2px}
+.hs-sum{padding:6px 16px}
+.hs-row{display:flex;align-items:center;gap:10px;padding:8px 0;font-size:15px}
+.hs-row+.hs-row{border-top:1px solid var(--soft)}
+.hs-row i{width:14px;height:14px;border-radius:4px;flex:none}
+.hs-row span{flex:1}
+.hs-row b{font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
+.hs-row b small{display:block;font-size:12px;color:var(--mute);font-weight:600}
+.hs-c1{color:#a87a00} .hs-c2{color:var(--green)} .hs-c3{color:var(--red)}
+.chart-h .hs-c1,.chart-h .hs-c2,.chart-h .hs-c3{font-weight:750}
+.ch-line.hs-l1{stroke:#c08c00;stroke-width:1.5} .ch-line.hs-l2{stroke:var(--green);stroke-width:1.5} .ch-line.hs-l3{stroke:var(--red);stroke-width:1.5}
+.hs-zone{fill:#fbe6e2}
+.hs-lim{stroke:#9c4a40;stroke-width:1;stroke-dasharray:4 3}
+.hs-limt{fill:#9c4a40;paint-order:stroke;stroke:#fbe6e2;stroke-width:3px;stroke-linejoin:round}
+.hs-bg{fill:#eceee9} i.hs-bg{background:#e0e3dc}
+.hs-ok{fill:#a9c3e3} i.hs-ok{background:#a9c3e3}
+.hs-bad{fill:var(--amber-led)} i.hs-bad{background:var(--amber-led)}
+.hs-none{fill:#4d565e} i.hs-none{background:#4d565e}
+.hs-gen{fill:var(--green)} i.hs-gen{background:var(--green)}
+.hs-note{margin-top:2px}
+.hs-wait{background:var(--face);box-shadow:inset 0 0 0 1px var(--rule);margin:4px 0 14px}
+.hs-limbox{margin-top:14px}
+.hs-limbox .lim-row span{display:flex;align-items:center;gap:6px;color:var(--mute)}
+
 /* ---------- сторож генератора ---------- */
 .wd-title{font-size:22px}
 .wd-line{line-height:1.4;margin-top:6px}
@@ -375,9 +401,11 @@ dialog p{margin:0 0 20px;color:var(--mute);line-height:1.45}
     <div class="tabs" role="tablist">
       <button class="on" data-tab="ctl" role="tab">Управление</button>
       <button data-tab="par" role="tab">Параметры</button>
+      <button data-tab="hist" role="tab">История</button>
     </div>
     <div class="pane on" id="pane-ctl"></div>
     <div class="pane" id="pane-par"></div>
+    <div class="pane" id="pane-hist"></div>
   </section>
 
   <section id="scr-inv" class="screen">
@@ -605,9 +633,9 @@ function navSave(name = (document.querySelector('.screen.on') || {id:''}).id.sli
   if (h !== location.hash) history.replaceState(null, '', location.pathname + location.search + h);
 }
 function setTab(tab){
-  S.tab = tab === 'par' ? 'par' : 'ctl';
+  S.tab = tab === 'par' || tab === 'hist' ? tab : 'ctl';
   for (const t of document.querySelectorAll('.tabs button')) t.classList.toggle('on', t.dataset.tab === S.tab);
-  $('pane-ctl').classList.toggle('on', S.tab === 'ctl'); $('pane-par').classList.toggle('on', S.tab === 'par');
+  for (const p of ['ctl', 'par', 'hist']) $('pane-' + p).classList.toggle('on', S.tab === p);
 }
 function navRestore(){
   const p = new URLSearchParams(NAV0.slice(1));
@@ -687,6 +715,7 @@ function solveFedai(code){
 }
 
 function onJson(m){
+  if (m.Request === 'dev_rapor') { if (typeof hsOnJson === 'function') hsOnJson(m); return; } // история (hist.js)
   if (m.ErrCode && m.ErrCode !== 0) {
     const txt = m.UsrText || m.ErrText || ('код ' + m.ErrCode);
     if (!S.logged) return loginFail('Сервер не пустил: ' + txt);
@@ -738,6 +767,7 @@ function ascii(dv, off, max){
 function onBin(buf){
   if (buf.byteLength < 8) return;
   const type = new DataView(buf).getUint32(0, true);
+  if (type === 0x44455652) { if (typeof hsOnRapor === 'function') hsOnRapor(buf); return; } // история (hist.js)
   if (type !== T_DEVM && type !== T_DEV2) return;
   const body = buf.slice(4), b = new DataView(body);
   if (body.byteLength < 86) return;
@@ -907,7 +937,7 @@ function renderDev(){
   if (!isOn('scr-dev')) return;
   const d = S.devs.get(S.cur); if (!d) return;
   $('dev-name').textContent = nameOf(d);
-  if (S.tab === 'ctl') renderCtl(d); else renderPar(d);
+  if (S.tab === 'ctl') renderCtl(d); else if (S.tab === 'par') renderPar(d); else if (typeof hsRender === 'function') hsRender(d);
 }
 
 function powerPath(d){
@@ -1264,6 +1294,7 @@ setInterval(() => { if (S.timers.size && isOn('scr-dev')) renderDev(); }, 30000)
   startLogin(cred.u, cred.p, true);
 })();
 </script>
+<script src="hist.js"></script>
 <script src="inv.js"></script>
 <script src="watch.js"></script>
 </body>
