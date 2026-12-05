@@ -785,7 +785,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && Date.now() - IV.lastAt > 60e3) ivRefresh();
 });
 setInterval(() => ivRefresh(), 60e3);
-setInterval(() => { const a = $('inv-age'); if (a && ivCur()) a.textContent = ivAgeText(ivCur()); }, 5e3);
+// Раз в секунду: быстрые срезы приходят раз в ~5–6 с, и с шагом 5 с счётчик скакал (0, 3, 0, 5…).
+setInterval(() => { const a = $('inv-age'); if (a && document.visibilityState === 'visible' && isOn('scr-inv') && ivCur()) a.textContent = ivAgeText(ivCur()); }, 1e3);
 setInterval(ivLiveWanted, 10e3);
 
 if (ivOn() && !IV.last) { try { const c = JSON.parse(localStorage.getItem('ess_last') || 'null'); if (c && Number.isFinite(c.t)) IV.last = {...c, cached: true}; } catch {} }
