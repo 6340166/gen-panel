@@ -216,7 +216,11 @@ const ivRows = () => [...IV.hist.values()].sort((a, b) => a.t - b.t);
 
 /* ---------- состояние и оценки ---------- */
 // Сохранённый с прошлого раза срез в первые секунды после запуска считаем свежим, чтобы карточка не мигала.
-const ivFresh = r => r && (Date.now() - r.t < 15 * 60e3 || (r.cached && inGrace()));
+const ivFresh = r => r && (Date.now() - r.t < 15 * 60e3 || (r.cached && inGrace()) || ivRefreshing());
+// Как у плиток генераторов: после запуска или возврата в приложение до 30 с показываем старые данные
+// в обычной разметке, приглушённо и с бликом, пока не придёт свежий срез (быстрый или обычный).
+IV.refreshFrom = BOOT_AT;
+const ivRefreshing = () => ivOn() && Date.now() - IV.refreshFrom < REFRESH_MS && !(IV.lastAt >= IV.refreshFrom) && !(LIVE.at >= IV.refreshFrom);
 const ivGrid = r => r.vin > 150;
 const ivOnBat = r => /invert|battery/i.test(r.st) || (!ivGrid(r) && r.id > 0);
 
@@ -397,7 +401,8 @@ function ivRenderCard(){
     (wr.outLv ? 'Дом ≈ ' + fmt(wr.a.out) + ' А из ' + wr.L.outA + ' на выходе — снизьте нагрузку. ' : '') + sub;
   const color = wl === 2 ? 'mb-stop' : wl ? 'mb-force' : s.k === 'grid' ? 'mb-grid' : s.k === 'dark' ? 'mb-force' : s.k === 'alarm' ? 'mb-stop' : 'mb-off';
   const title = wl ? (wl === 2 ? 'Автомат на пределе' : 'Близко к пределу автомата') : s.title;
-  slot.innerHTML = head + `<div class="cards"><button class="card k-${wl === 2 ? 'alarm' : wl ? 'dark' : s.k === 'grid' ? 'inv' : s.k}" data-inv="open"><span class="badge ${color}">${BAT_ICON}</span>
+  const ref = r && ivRefreshing() && Date.now() - r.t > 60e3;
+  slot.innerHTML = head + `<div class="cards"><button class="card k-${wl === 2 ? 'alarm' : wl ? 'dark' : s.k === 'grid' ? 'inv' : s.k}${ref ? ' is-refresh' : ''}" data-inv="open"${ref ? ` style="--ph:${-(Date.now() % 1600)}ms" aria-busy="true"` : ''}><span class="badge ${color}">${BAT_ICON}</span>
     <span class="card-b"><span class="card-name" style="display:block">Инвертор</span>
     <span class="card-title" style="display:block">${esc(title)}</span>
     <span class="card-sub" style="display:block">${esc(sub)}</span></span>
@@ -782,7 +787,9 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('visibilitychange', () => {
   ivLiveWanted();
-  if (document.visibilityState === 'visible' && Date.now() - IV.lastAt > 60e3) ivRefresh();
+  if (document.visibilityState !== 'visible') return;
+  IV.refreshFrom = Date.now(); ivRender(); setTimeout(ivRender, REFRESH_MS + 500);
+  if (Date.now() - IV.lastAt > 60e3) ivRefresh();
 });
 setInterval(() => ivRefresh(), 60e3);
 // Раз в секунду: быстрые срезы приходят раз в ~5–6 с, и с шагом 5 с счётчик скакал (0, 3, 0, 5…).
@@ -792,4 +799,5 @@ setInterval(ivLiveWanted, 10e3);
 if (ivOn() && !IV.last) { try { const c = JSON.parse(localStorage.getItem('ess_last') || 'null'); if (c && Number.isFinite(c.t)) IV.last = {...c, cached: true}; } catch {} }
 ivRender();
 setTimeout(ivRender, SNAP_GRACE + 500);
+setTimeout(ivRender, REFRESH_MS + 500);
 if (ivOn()) { ivRefresh(true); ivLiveWanted(); }

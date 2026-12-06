@@ -97,6 +97,13 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .grp{font-size:15px;font-weight:650;color:var(--mute);margin:12px 4px 6px}
 .hint{color:var(--mute);font-size:14px;line-height:1.45;margin:18px 2px}
 .stale-note{color:var(--red)}
+/* обновляем после возврата в приложение: старые данные на месте, приглушены, по плитке бежит блик */
+.card.is-refresh{position:relative;overflow:hidden}
+.card.is-refresh .badge,.card.is-refresh .card-b{opacity:.5}
+.card.is-refresh::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(105deg,transparent 30%,rgba(255,255,255,.65) 50%,transparent 70%);
+  transform:translateX(-100%);animation:shine 1.6s ease-in-out infinite;animation-delay:var(--ph,0ms)}
+@keyframes shine{to{transform:translateX(100%)}}
 /* давно нет связи: всё серое, чтобы было видно, что данные старые */
 .k-old .badge{background:var(--grey)}
 .card.k-old .card-title,.hero.k-old .hero-title{color:var(--mute)}
@@ -596,6 +603,12 @@ const S = {
    Первые 20 с сохранённые данные не считаем устаревшими, чтобы плитки не мигали серым, пока идёт вход. */
 const BOOT_AT = Date.now(), SNAP_GRACE = 20000;
 const inGrace = () => Date.now() - BOOT_AT < SNAP_GRACE;
+/* Обновление после запуска или возврата в приложение: до 30 с плитка со старыми данными остаётся в обычной
+   разметке, только приглушена и по ней бежит блик. Так высота плиток не меняется, пока приходят свежие данные. */
+const REFRESH_MS = 30000;
+S.refreshFrom = BOOT_AT;
+function startRefresh(){ S.refreshFrom = Date.now(); setTimeout(render, REFRESH_MS + 500); }
+const refreshing = d => S.want && !(d.rx >= S.refreshFrom) && ageSec(d) > 60 && Date.now() - S.refreshFrom < REFRESH_MS;
 function saveSnap(){
   if (!S.logged || !S.user || !S.devs.size) return;
   const b64 = dv => { const u = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength); let s = ''; for (const c of u) s += String.fromCharCode(c); return btoa(s); };
@@ -606,6 +619,7 @@ function saveSnap(){
 function showSnap(user){ showSnap.user = user; S.user = user; S.devs.clear(); loadSnap(user); show('list'); setConn('wait'); render(); }
 showSnap.user = '';
 setTimeout(() => render(), SNAP_GRACE + 500); // конец льготного времени: несвежие плитки станут серыми
+setTimeout(() => render(), REFRESH_MS + 500);
 setInterval(() => { if (document.visibilityState === 'visible') saveSnap(); }, 15000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveSnap(); });
 function loadSnap(user){
@@ -651,8 +665,9 @@ function toast(msg){
   clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 3200);
 }
 function setConn(kind){
+  S.connKind = kind;
   const c = $('conn'); c.className = 'conn ' + (kind === 'online' ? 'online' : kind === 'wait' ? 'wait' : '');
-  const fromSnap = [...S.devs.values()].some(d => d.cached);
+  const fromSnap = [...S.devs.values()].some(d => d.cached || refreshing(d));
   $('conn-t').textContent = kind === 'online' ? 'на связи' : kind === 'wait' ? (fromSnap ? 'обновляю…' : 'подключение…') : 'нет связи';
   const stuck = kind === 'off' && !S.want;
   for (const id of ['reconnect-list','reconnect-dev']) $(id).classList.toggle('on', stuck);
@@ -698,7 +713,7 @@ function connect(){
   };
 }
 function disconnect(){ S.want = false; clearTimeout(S.retryT); if (S.ws) { const w = S.ws; S.ws = null; try { w.close(); } catch {} } }
-function reconnectNow(){ S.quickDrops = 0; S.failCount = 0; S.offlineNote = ''; S.waitTimer = false; connect(); }
+function reconnectNow(){ S.quickDrops = 0; S.failCount = 0; S.offlineNote = ''; S.waitTimer = false; startRefresh(); connect(); }
 function waitForTimer(){
   S.want = false; S.waitTimer = true; clearTimeout(S.retryT);
   S.offlineNote = 'Сейчас срабатывает таймер выключения. Приложение подключится само, когда он закончит, чтобы не мешать ему.';
@@ -900,8 +915,8 @@ function status(d){
   return s;
 }
 // Значок на карточке списка: режим работы или «нет связи».
-function listBadge(d){
-  if (!hasData(d) || isStale(d)) return `<span class="badge mb-off" title="Нет связи">${ICON.use('i-nolink')}</span>`;
+function listBadge(d, ref){
+  if (!hasData(d) || (!ref && isStale(d))) return `<span class="badge mb-off" title="Нет связи">${ICON.use('i-nolink')}</span>`;
   const map = {4:['auto','i-auto','Авто'], 1:['stop','i-stop','Стоп'], 8:['force','i-bolt','Принудительный запуск'], 2:['man','i-hand','Ручной']};
   const [c, i, t] = map[val(d, 'mode')] || ['off', 'i-nolink', 'Режим неизвестен'];
   return `<span class="badge mb-${c}" title="${t}">${ICON.use(i)}</span>`;
@@ -925,12 +940,17 @@ function renderList(){
   const list = sortedDevs();
   $('list-hint').textContent = list.length ? '' : 'Загружаю список генераторов…';
   $('list-hint').hidden = !!list.length;
+  // Пока обновляемся — старые данные в обычной разметке, приглушённые, с бликом.
+  // Строку «Данные устарели» добавляем, только когда связь с сервером есть, а генератор молчит:
+  // без связи устарели все плитки сразу, об этом говорит надпись вверху, а высота плиток не прыгает.
+  const ph = -(Date.now() % 1600); // блик продолжает бежать с того же места, когда список перерисовывается
   $('cards').innerHTML = list.map(d => {
-    const s = status(d), stale = hasData(d) && isStale(d);
-    return `<button class="card k-${stale ? 'old' : s.k}" data-did="${d.did}">${listBadge(d)}
+    const s = status(d), ref = hasData(d) && refreshing(d), stale = hasData(d) && !ref && isStale(d);
+    const note = stale && S.connKind === 'online';
+    return `<button class="card k-${stale ? 'old' : s.k}${ref ? ' is-refresh' : ''}" data-did="${d.did}"${ref ? ` style="--ph:${ph}ms" aria-busy="true"` : ''}>${listBadge(d, ref)}
       <span class="card-b"><span class="card-name" style="display:block">${esc(nameOf(d))}</span>
       <span class="card-title" style="display:block">${esc(s.title)}</span>
-      <span class="card-sub" style="display:block">${esc(s.k === 'off' ? s.sub : `Режим «${s.mode}». ${s.k === 'run' || s.k === 'grid' || s.k === 'dark' ? s.sub : ''}`)}${stale ? ` <span class="stale-note">Данные устарели: ${ageText(ageSec(d))}.</span>` : ''}${listTimerNote(d)}</span></span>
+      <span class="card-sub" style="display:block">${esc(s.k === 'off' ? s.sub : `Режим «${s.mode}». ${s.k === 'run' || s.k === 'grid' || s.k === 'dark' ? s.sub : ''}`)}${note ? ` <span class="stale-note">Данные устарели: ${ageText(ageSec(d))}.</span>` : ''}${listTimerNote(d)}</span></span>
       <span class="chev">${ICON.use('i-chev')}</span></button>`;
   }).join('');
 }
@@ -1264,6 +1284,7 @@ setInterval(() => { if (isOn('scr-list')) renderList(); }, 15000);
 document.addEventListener('visibilitychange', () => {
   // Открыли приложение снова — это явное желание видеть данные: переподключаемся, даже если раньше сдались.
   if (document.visibilityState !== 'visible') return;
+  startRefresh(); render();
   refreshTimers().then(() => {
     if (!S.user || !S.pass || (S.ws && S.ws.readyState <= 1)) return;
     if (timerDue()) waitForTimer(); else reconnectNow();
