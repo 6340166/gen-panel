@@ -554,7 +554,12 @@ dialog p{margin:0 0 20px;color:var(--mute);line-height:1.45}
 <script>
 'use strict';
 /* ===== Протокол Rainbow Scada (см. research/Протокол Rainbow Scada.md) ===== */
-const WSS = 'wss://rm.datakom.com.tr:464';
+const WSS = localStorage.getItem('dk_direct') || 'wss://rm.datakom.com.tr:464'; // dk_direct — подмена для отладки
+/* Запасной путь — ретранслятор в Cloudflare (watchdog/src/relay.js, Worker dk-relay): телефон ⇄ Cloudflare ⇄ Datakom,
+   логин и данные идут насквозь. Нужен, когда напрямую до сервера не достучаться: 30.12.2026 сеть домашнего провайдера
+   перестала пропускать к rm.datakom.com.tr, а с VPN и из Cloudflare сервер доступен. dk_relay — адрес для отладки. */
+const WSS_RELAY = localStorage.getItem('dk_relay') || 'wss://dk-relay.6340166.workers.dev/';
+const DIRECT_WAIT = 5000, DIRECT_WAIT_AFTER_RELAY = 500;
 const T_DEVM = 1145394765, T_DEV2 = 1145394738;
 const MUL = [1,2,4,5,10,20,0.1,0.2,0.5,0.01,0.001,0.0001,0.000390625];
 // ключ: [смещение, ширина(0=1б,1=2б,3=4б), индекс множителя, со знаком]
@@ -596,6 +601,7 @@ const ICON = {
 /* ===== состояние ===== */
 const S = {
   ws:null, user:'', pass:'', keep:true, logged:false, want:false, retryT:0, fedaiT:0, failCount:0, quickDrops:0, openedAt:0,
+  cands:[], via:'', routeT:0, // сокеты, которые ещё открываются (напрямую и через ретранслятор), и каким путём связь сейчас
   nodes:[], nodeIdx:0, skip:0, devs:new Map(), cur:null, tab:'ctl', lastCmd:0, pending:null, offlineNote:'',
   timers:new Map(), cancelled:new Set(), timerErr:'', timerRes:new Map(), waitTimer:false,
 };
@@ -668,7 +674,7 @@ function setConn(kind){
   S.connKind = kind;
   const c = $('conn'); c.className = 'conn ' + (kind === 'online' ? 'online' : kind === 'wait' ? 'wait' : '');
   const fromSnap = [...S.devs.values()].some(d => d.cached || refreshing(d));
-  $('conn-t').textContent = kind === 'online' ? 'на связи' : kind === 'wait' ? (fromSnap ? 'обновляю…' : 'подключение…') : 'нет связи';
+  $('conn-t').textContent = kind === 'online' ? (S.via === 'relay' ? 'на связи · обход' : 'на связи') : kind === 'wait' ? (fromSnap ? 'обновляю…' : 'подключение…') : 'нет связи';
   const stuck = kind === 'off' && !S.want;
   for (const id of ['reconnect-list','reconnect-dev']) $(id).classList.toggle('on', stuck);
   for (const id of ['netnote-list','netnote-dev']) { $(id).textContent = stuck ? S.offlineNote : ''; $(id).classList.toggle('on', stuck && !!S.offlineNote); }
@@ -681,38 +687,73 @@ function platformStr(){
   const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'macOS' : 'Unknown';
   return 'PWA on ' + os;
 }
+/* Два пути до сервера: напрямую и через ретранслятор (WSS_RELAY). Сначала всегда напрямую; если прямой сокет
+   отказал или не открылся за DIRECT_WAIT, параллельно открываем ретранслятор. Работает тот, что открылся первым,
+   второй закрываем. Логин уходит только в открывшийся сокет, поэтому две сессии на один логин не появляются. */
+function dropSockets(){
+  clearTimeout(S.routeT);
+  for (const c of S.cands) { c.onopen = c.onclose = c.onmessage = null; try { c.close(); } catch {} }
+  S.cands = [];
+  if (S.ws) { const old = S.ws; S.ws = null; try { old.close(); } catch {} }
+}
+const connecting = () => (S.ws && S.ws.readyState <= 1) || S.cands.length > 0;
 function connect(){
   clearTimeout(S.retryT);
-  if (S.ws) { const old = S.ws; S.ws = null; try { old.close(); } catch {} }
-  S.want = true; setConn('wait');
-  const ws = new WebSocket(WSS); ws.binaryType = 'arraybuffer'; S.ws = ws;
+  dropSockets();
+  S.want = true; S.via = ''; setConn('wait');
   S.lm = {Request:'usr_login', ComIdt:-1, UsrNam:S.user, UsrPlt:platformStr(), UsrPwd:S.pass, AppMod:'V'};
-  ws.onopen = () => { S.openedAt = Date.now(); S.fedaiT = setTimeout(() => send(S.lm), 4000); };
+  let relayOn = false;
+  const open = via => {
+    let ws;
+    try { ws = new WebSocket(via === 'relay' ? WSS_RELAY : WSS); } catch { ws = null; }
+    if (!ws) return via === 'direct' ? (relayOn = true, open('relay')) : (!S.cands.length && lost({}));
+    ws.binaryType = 'arraybuffer'; ws.via = via; S.cands.push(ws);
+    ws.onopen = () => { if (S.cands.includes(ws)) adopt(ws); };
+    ws.onclose = ev => {
+      if (!S.cands.includes(ws)) return;
+      S.cands = S.cands.filter(c => c !== ws);
+      if (via === 'direct' && !relayOn) { relayOn = true; clearTimeout(S.routeT); return open('relay'); }
+      if (!S.cands.length) lost(ev); // не открылся ни один путь
+    };
+  };
+  open('direct');
+  // Если в прошлый раз работал ретранслятор, прямому пути даём фору поменьше: иначе каждый запуск ждал бы лишние секунды.
+  S.routeT = setTimeout(() => { if (!relayOn && S.cands.length) { relayOn = true; open('relay'); } },
+    localStorage.getItem('dk_via') === 'relay' ? DIRECT_WAIT_AFTER_RELAY : DIRECT_WAIT);
+}
+function adopt(ws){
+  clearTimeout(S.routeT); clearTimeout(S.fedaiT);
+  for (const c of S.cands) if (c !== ws) { c.onopen = c.onclose = c.onmessage = null; try { c.close(); } catch {} }
+  S.cands = [];
+  S.ws = ws; S.via = ws.via;
+  try { localStorage.setItem('dk_via', ws.via); } catch {}
+  S.openedAt = Date.now(); S.fedaiT = setTimeout(() => send(S.lm), 4000);
   ws.onmessage = e => {
     if (S.ws !== ws) return;
     if (typeof e.data === 'string') { let m; try { m = JSON.parse(e.data); } catch { return; } onJson(m); }
     else onBin(e.data);
   };
-  ws.onclose = ev => {
-    if (S.ws !== ws) return;
-    S.ws = null; const wasLogged = S.logged; S.logged = false;
-    if (!wasLogged && S.want && ++S.failCount >= 3) return loginFail('Не удалось подключиться к серверу Datakom. Проверьте интернет и попробуйте ещё раз.');
-    if (!S.want) return setConn('off');
-    // Срабатывает таймер: служба GitHub вошла под этим логином. Ждём, пока она закончит, и не выбиваем её.
-    if (timerDue()) return waitForTimer();
-    // Сервер держит одну сессию на логин: если нас выбили, не воюем бесконечно.
-    const lived = Date.now() - (S.openedAt || 0);
-    S.quickDrops = lived < 90000 ? S.quickDrops + 1 : 0;
-    if (S.quickDrops >= 3) {
-      S.want = false;
-      S.offlineNote = 'Связь с сервером прервалась. Возможно, под этим же логином вошли на сайте или с другого телефона.' + (ev.reason ? ' Ответ сервера: ' + ev.reason : '');
-      return setConn('off');
-    }
-    setConn('wait');
-    S.retryT = setTimeout(connect, 2000 + S.quickDrops * 4000);
-  };
+  ws.onclose = ev => { if (S.ws !== ws) return; S.ws = null; lost(ev); };
 }
-function disconnect(){ S.want = false; clearTimeout(S.retryT); if (S.ws) { const w = S.ws; S.ws = null; try { w.close(); } catch {} } }
+// Связь пропала или не открылась ни одним путём.
+function lost(ev){
+  const wasLogged = S.logged; S.logged = false; S.via = '';
+  if (!wasLogged && S.want && ++S.failCount >= 3) return loginFail('Не удалось подключиться к серверу Datakom. Проверьте интернет и попробуйте ещё раз.');
+  if (!S.want) return setConn('off');
+  // Срабатывает таймер: служба GitHub вошла под этим логином. Ждём, пока она закончит, и не выбиваем её.
+  if (timerDue()) return waitForTimer();
+  // Сервер держит одну сессию на логин: если нас выбили, не воюем бесконечно.
+  const lived = Date.now() - (S.openedAt || 0);
+  S.quickDrops = lived < 90000 ? S.quickDrops + 1 : 0;
+  if (S.quickDrops >= 3) {
+    S.want = false;
+    S.offlineNote = 'Связь с сервером прервалась. Возможно, под этим же логином вошли на сайте или с другого телефона.' + (ev.reason ? ' Ответ сервера: ' + ev.reason : '');
+    return setConn('off');
+  }
+  setConn('wait');
+  S.retryT = setTimeout(connect, 2000 + S.quickDrops * 4000);
+}
+function disconnect(){ S.want = false; clearTimeout(S.retryT); dropSockets(); }
 function reconnectNow(){ S.quickDrops = 0; S.failCount = 0; S.offlineNote = ''; S.waitTimer = false; startRefresh(); connect(); }
 function waitForTimer(){
   S.want = false; S.waitTimer = true; clearTimeout(S.retryT);
@@ -1286,7 +1327,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   startRefresh(); render();
   refreshTimers().then(() => {
-    if (!S.user || !S.pass || (S.ws && S.ws.readyState <= 1)) return;
+    if (!S.user || !S.pass || connecting()) return;
     if (timerDue()) waitForTimer(); else reconnectNow();
   });
 });
